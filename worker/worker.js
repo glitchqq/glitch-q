@@ -1247,7 +1247,7 @@ function retCopy(kind, c) {
 function buildRetentionEmail(copy, unsubUrl) {
   const t = MAIL_TONE.crimson;
   const body = [
-    mH1(copy.title.replace(/[\u{1F300}-\u{1FAFF}☀-➿]/gu, '').trim() || copy.title),
+    mH1(escHtml(copy.title.replace(/[\u{1F300}-\u{1FAFF}☀-➿]/gu, '').trim() || copy.title)),   // the title carries the customer's first name: never raw HTML
     ...copy.lines.filter(Boolean).map(l => mP(escHtml(l))),
     copy.facts ? `${mGap(6)}\n${mFacts(copy.facts.map(([k, v]) => [escHtml(k), escHtml(v)]))}` : '',
     `${mGap(14)}\n${mButton(MAIL_SITE, escHtml(copy.ctaLabel), t)}`,

@@ -1574,8 +1574,11 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   seed(); put('settings/economics', {}); ON(); fs.brevo = [];
   cust('w1', { mktOn: true, points: 100, rewardPool: 1000, lastPurchaseAt: Date.now() - 40 * DAYMS, orders: 1, totalSpend: 2200 });
   cust('w2', { mktOn: true, points: 100, lastPurchaseAt: Date.now() - 10 * DAYMS }); cust('w3', { mktOn: true, points: 100, lastPurchaseAt: Date.now() - 300 * DAYMS });
+  cust('w4', { mktOn: true, points: 100, rewardPool: 1000, lastPurchaseAt: Date.now() - 40 * DAYMS, orders: 1, totalSpend: 2200, firstName: '<img src=x onerror=1>' });   // he controls his own first name: it must never become markup
   [st, j] = await ret({ action: 'run', dry: false }); const w1 = get('users/w1');
-  ck('win-back: a customer quiet for 40 days gets a warm note with his balance, how far the next reward is, and an honest boost', j.result.winback === 1 && w1.notifications.length === 1 && /40 يوماً/.test(w1.notifications[0].msg) && /100 نقطة/.test(w1.notifications[0].msg) && /60 نقطة/.test(w1.notifications[0].msg), JSON.stringify(w1.notifications));
+  { const m4 = fs.brevo.find(m => m.to[0].email === 'w4@gmail.com');
+    ck('win-back: a first name made of HTML is escaped everywhere in the e-mail (heading, body) — no tag survives', m4 && !/<img src=x/.test(m4.htmlContent) && /&lt;img src=x/.test(m4.htmlContent), m4 && m4.htmlContent.slice(m4.htmlContent.indexOf('<h1'), m4.htmlContent.indexOf('<h1') + 200)); }
+  ck('win-back: a customer quiet for 40 days gets a warm note with his balance, how far the next reward is, and an honest boost', j.result.winback === 2 && w1.notifications.length === 1 && /40 يوماً/.test(w1.notifications[0].msg) && /100 نقطة/.test(w1.notifications[0].msg) && /60 نقطة/.test(w1.notifications[0].msg), JSON.stringify(w1.notifications));
   ck('win-back: the boost promised is really recorded (7 days, never above the 90% cap) and equals the multiplier quoted', w1.boostPP === 10 && w1.boostUntil > Date.now() + 6 * DAYMS && w1.boostUntil < Date.now() + 8 * DAYMS && /×1\.25/.test(w1.notifications[0].msg), JSON.stringify([w1.boostPP, w1.boostUntil, w1.notifications[0].msg]));
   ck('win-back: a recent customer (10 days) and a long-gone one (300 days) are not touched', get('users/w2').notifications.length === 0 && get('users/w3').notifications.length === 0, '');
   put('settings/economics', { earnPct: 40, refPct: 50 }); cust('w4', { mktOn: true, points: 10, lastPurchaseAt: Date.now() - 40 * DAYMS }); await ret({ action: 'run', dry: false });
