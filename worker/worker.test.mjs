@@ -1486,6 +1486,20 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   await call('/account/prefs', { idToken: await cT('c1'), marketing: true }); ck('prefs: the same choice again writes nothing new', logs().length === 1, logs().length);
   [st, j] = await call('/account/prefs', { idToken: await cT('c1'), marketing: false, src: 'evil<script>' }); ck('prefs: switching off is stored and logged; an unknown source becomes "profile"', get('users/c1').mktOn === false && logs().length === 2 && logs()[1].src === 'profile', JSON.stringify(logs()[1]));
   put('banned_users/c1', { until: 0 }); [st] = await call('/account/prefs', { idToken: await cT('c1'), marketing: true }); ck('prefs: a suspended account → 403', st === 403, st); fs.docs.delete('banned_users/c1');
+  // the terms: acceptance of a TEXT VERSION is kept on the server, separately from the promotional-mail choice
+  { put('users/t1', { points: 0, notifications: [], email: 't1@gmail.com', firstName: 'Ter', mktOn: false });
+    const logsOf = ty => logs().filter(l => l.uid === 't1' && l.type === ty);
+    [st, j] = await call('/account/prefs', { idToken: await cT('t1'), terms: true, src: 'banner' }); const tu = get('users/t1');
+    ck('terms: accepting the current text is stored with its version, source and a SERVER time — and does NOT touch the promotional-mail choice', st === 200 && j.terms === true && tu.termsVer === 'terms-2026-11' && tu.termsSrc === 'banner' && tu.termsAt && tu.mktOn === false && !('marketing' in j), JSON.stringify([st, j, tu]));
+    ck('terms: one log entry (type "terms", version, hashed IP), none for marketing', logsOf('terms').length === 1 && logsOf('terms')[0].ver === 'terms-2026-11' && logsOf('terms')[0].src === 'banner' && /^[0-9a-f]{16}$/.test(logsOf('terms')[0].ip) && logsOf('marketing').length === 0, JSON.stringify(logs().filter(l => l.uid === 't1')));
+    await call('/account/prefs', { idToken: await cT('t1'), terms: true, src: 'banner' }); ck('terms: the same version again writes nothing new', logsOf('terms').length === 1, logsOf('terms').length);
+    put('users/t1', { points: 0, notifications: [], email: 't1@gmail.com', termsVer: 'terms-OLD' }); [st, j] = await call('/account/prefs', { idToken: await cT('t1'), terms: true, marketing: true, src: 'signup' });
+    ck('terms: an OLDER accepted version is replaced by the current one, and a marketing choice sent together is stored and logged separately', st === 200 && get('users/t1').termsVer === 'terms-2026-11' && get('users/t1').mktOn === true && logsOf('terms').length === 2 && logsOf('marketing').length === 1, JSON.stringify(get('users/t1')));
+    [st] = await call('/account/prefs', { idToken: await cT('t1') }); const [st2] = await call('/account/prefs', { idToken: await cT('t1'), terms: false }); const [st3] = await call('/account/prefs', { idToken: await cT('t1'), terms: 'yes' });
+    ck('terms: nothing to record, "false" or a non-boolean → 400 (acceptance can only be recorded, never faked off)', st === 400 && st2 === 400 && st3 === 400, [st, st2, st3].join());
+    const jsSrc = readFileSync(new URL('../script.js', import.meta.url), 'utf8'), wSrc = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+    ck('the browser and the Worker name the SAME text version (else every visitor would be asked again, or the log would be wrong)', /const TERMS_VER='([^']+)'/.exec(jsSrc)?.[1] === /const CONSENT_VER = '([^']+)'/.exec(wSrc)?.[1] && !!/const TERMS_VER='([^']+)'/.exec(jsSrc));
+    fs.docs.delete('users/t1'); }
   // rewards reports the choice
   await call('/account/prefs', { idToken: await cT('c1'), marketing: true }); [st, j] = await call('/account/rewards', { idToken: await cT('c1') }); ck('rewards: tells the browser whether promotional e-mail is on', j.mkt === true, j.mkt);
 
