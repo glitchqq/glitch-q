@@ -193,7 +193,7 @@ function seed() {
 
 /* ───────── access control basics ───────── */
 seed();
-let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v17', s === 200 && j.ok && j.v === 17, JSON.stringify(j));
+let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v18', s === 200 && j.ok && j.v === 18, JSON.stringify(j));
 [s] = await call('/health', null, { method: 'GET', origin: 'https://evil.example' }); ck('foreign Origin → 403', s === 403);
 [s] = await call('/health', null, { method: 'GET', origin: 'https://glitchqq.github.io.evil.com' }); ck('lookalike Origin (prefix attack) → 403', s === 403, s);
 [s] = await call('/health', null, { method: 'GET', origin: '' }); ck('no Origin → 403', s === 403, s);
@@ -537,7 +537,7 @@ seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'OFFX', type: 'fixe
 seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'FULL', type: 'fixed', value: 300, active: true, featured: true, maxUses: 2, usedCount: 2 }] });
 [s, j] = await call('/offer', null, { method: 'GET' }); ck('offer: featured but fully used → ok:false', j.ok === false, JSON.stringify(j));
 { const ip = '9.9.9.9'; let last = 0; for (let i = 0; i < 70; i++) [last] = await call('/offer', null, { method: 'GET', ip }); ck('offer: per-IP rate limit', last === 429, last); }
-[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v17', j.v === 17, JSON.stringify(j));
+[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v18', j.v === 18, JSON.stringify(j));
 
 /* ───────── reset-password limiter, maintenance/ticker ───────── */
 seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { text: 'hello' });

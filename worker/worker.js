@@ -69,7 +69,7 @@ export default {
 
     try {
       const routes = {
-        '/health':                 () => json({ ok: true, v: 17 }, 200, cors),
+        '/health':                 () => json({ ok: true, v: 18 }, 200, cors),
         '/maintenance':            () => handleMaintenance(request, env, cors),
         '/ticker':                 () => handleTicker(request, env, cors),
         '/stats/visit':            () => handleVisit(request, env, cors, ctx),
