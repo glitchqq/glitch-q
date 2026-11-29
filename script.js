@@ -98,7 +98,7 @@ const T={
     how2_t:'ادفع وارفع الوصل',how2_s:'عبر بريدي موب، أو يدًا بيد في تلمسان، ثم أرفق صورة الوصل.',
     how3_t:'استلم الكود',how3_s:'يصلك على حسابك وبريدك. الكود صالح حتى آخر يوم من شهر الاستلام.',
     nav_account:'حسابي',nav_points:'النقاط',
-    terms_agree:'أوافق على',terms_link:'الشروط والأحكام',terms_and:'و',privacy_link:'سياسة الخصوصية',
+    terms_xfer:'وأوافق على نقل بياناتي إلى مزوّدي الخدمة خارج الجزائر كما توضّحه السياسة.',terms_agree:'أوافق على',terms_link:'الشروط والأحكام',terms_and:'و',privacy_link:'سياسة الخصوصية',
     sec_featured:'بطاقات مميزة',sec_cats:'تصفح الفئات',
     sec_leaders:'أفضل المتصدرين',sec_missions:'مهام يومية',
     sec_offer:'عرض خاص',see_all:'عرض الكل',
@@ -150,7 +150,7 @@ const T={
     sup_card4:'الأسئلة الشائعة',sup_card4s:'إجابات على أكثر الأسئلة شيوعاً',
     sup_card5:'واتساب',sup_card5s:'تواصل معنا مباشرة — يفتح المحادثة فوراً',
     sup_card6:'البريد الإلكتروني',sup_card6s:'glitchq1q@gmail.com',
-    consent_title:'مرحباً بك في Glitch Q!',
+    consent_title:'مرحباً بك في Glitch Q!',consent_xfer:'بموافقتك تُنقل بياناتك إلى مزوّدي الخدمة (Google Firebase وCloudflare وBrevo وTelegram) خارج الجزائر كما توضّحه سياسة الخصوصية.',
     consent_accept:'قبول والمتابعة',consent_reject:'رفض',
     spin_title:'Lucky Spin',spin_sub:'دوّر العجلة واربح نقاطاً! سبين واحد يومياً',
     spin_btn:'أدِر العجلة',
@@ -178,7 +178,7 @@ const T={
     loading_data:'تحميل البيانات...',loading_done:'أهلاً بك!',
     order_pend:'🆕 قيد المراجعة',order_proc:'قيد المعالجة',
     order_done:'تم التسليم',order_rej:'مرفوض',
-    inv_btn:'الفاتورة',inv_title:'فاتورة طلبك',inv_png:'تحميل صورة PNG',inv_pdf:'تحميل PDF',inv_mail_lbl:'أرسل نسخة إلى بريد إلكتروني',inv_send:'إرسال الفاتورة',inv_sent:'تم إرسال الفاتورة ✓ (تفقّد بريدك ومجلد الرسائل غير المرغوبة)',inv_busy:'جارٍ التحضير…',inv_err:'تعذّر تحضير الفاتورة، حاول مرة أخرى',inv_bad_mail:'أدخل بريداً إلكترونياً صحيحاً',inv_quota:'تعذّر الإرسال اليوم — حمّل الفاتورة بدلاً من ذلك',inv_note:'لا تتضمّن الفاتورة أكواد البطاقات حفاظاً على أمانها.',inv_mail_ph:'name@example.com',
+    inv_btn:'الفاتورة',inv_title:'فاتورة طلبك',inv_png:'تحميل صورة PNG',inv_pdf:'تحميل PDF',inv_mail_lbl:'أرسل نسخة إلى بريد إلكتروني',inv_send:'إرسال الفاتورة',inv_sent:'تم إرسال الفاتورة ✓ (تفقّد بريدك ومجلد الرسائل غير المرغوبة)',inv_busy:'جارٍ التحضير…',inv_err:'تعذّر تحضير الفاتورة، حاول مرة أخرى',inv_bad_mail:'أدخل بريداً إلكترونياً صحيحاً',inv_quota:'تعذّر الإرسال اليوم — حمّل الفاتورة بدلاً من ذلك',inv_note:'لا تتضمّن الفاتورة أكواد البطاقات حفاظاً على أمانها. وهي وصل تأكيد لعملية شراء رقمية وليست فاتورة ضريبية رسمية.',inv_mail_ph:'name@example.com',
     or_text:'أو',send_support_placeholder:'اكتب مشكلتك...',
     t_added_cart:'أضيف للسلة',t_oos:'المنتج نفذ مؤقتاً',
     t_login_first:'سجل دخولك أولاً',t_region_done:'ريجن',
@@ -239,7 +239,7 @@ const T={
     how2_t:'Pay and upload the receipt',how2_s:'BaridiMob, or in person in Tlemcen, then attach a photo of the receipt.',
     how3_t:'Get your code',how3_s:'It arrives in your account and inbox. The code is valid until the last day of the month you receive it.',
     nav_account:'Account',nav_points:'Points',
-    terms_agree:'I agree to the',terms_link:'Terms',terms_and:'and',privacy_link:'Privacy Policy',
+    terms_xfer:'and I agree to my data being transferred to service providers outside Algeria as the policy explains.',terms_agree:'I agree to the',terms_link:'Terms',terms_and:'and',privacy_link:'Privacy Policy',
     sec_featured:'Featured Cards',sec_cats:'Browse Categories',
     sec_leaders:'Top Players',sec_missions:'Daily Missions',
     sec_offer:'Special Offer',see_all:'View All',
@@ -291,7 +291,7 @@ const T={
     sup_card4:'FAQ',sup_card4s:'Answers to common questions',
     sup_card5:'WhatsApp',sup_card5s:'Contact us directly',
     sup_card6:'Email',sup_card6s:'glitchq1q@gmail.com',
-    consent_title:'Welcome to Glitch Q!',
+    consent_title:'Welcome to Glitch Q!',consent_xfer:'By agreeing, your data is transferred to our service providers (Google Firebase, Cloudflare, Brevo and Telegram) outside Algeria, as the Privacy Policy explains.',
     consent_accept:'Accept & Continue',consent_reject:'Decline',
     spin_title:'Lucky Spin',spin_sub:'Spin the wheel and win points! One spin per day',
     spin_btn:'Spin the Wheel',
@@ -319,7 +319,7 @@ const T={
     loading_data:'Loading data...',loading_done:'Welcome!',
     order_pend:'🆕 Under Review',order_proc:'Processing',
     order_done:'Delivered',order_rej:'Rejected',
-    inv_btn:'Invoice',inv_title:'Your invoice',inv_png:'Download PNG image',inv_pdf:'Download PDF',inv_mail_lbl:'Send a copy to an e-mail address',inv_send:'Send invoice',inv_sent:'Invoice sent ✓ (check your inbox and spam folder)',inv_busy:'Preparing…',inv_err:'Could not prepare the invoice, please try again',inv_bad_mail:'Enter a valid e-mail address',inv_quota:'Could not send today — download the invoice instead',inv_note:'The invoice does not include gift-card codes, to keep them safe.',inv_mail_ph:'name@example.com',
+    inv_btn:'Invoice',inv_title:'Your invoice',inv_png:'Download PNG image',inv_pdf:'Download PDF',inv_mail_lbl:'Send a copy to an e-mail address',inv_send:'Send invoice',inv_sent:'Invoice sent ✓ (check your inbox and spam folder)',inv_busy:'Preparing…',inv_err:'Could not prepare the invoice, please try again',inv_bad_mail:'Enter a valid e-mail address',inv_quota:'Could not send today — download the invoice instead',inv_note:'The invoice does not include gift-card codes, to keep them safe. It is a confirmation of a digital purchase, not an official tax invoice.',inv_mail_ph:'name@example.com',
     or_text:'or',send_support_placeholder:'Type your issue...',
     t_added_cart:'Added to cart',t_oos:'Product is out of stock',
     t_login_first:'Please sign in first',t_region_done:'Region',
@@ -394,7 +394,7 @@ function applyTranslations(){
   {const e=document.getElementById('heroH1b');if(e&&e.parentElement)e.parentElement.dataset.t=t('hero_h1b');}
   st('howTitle',t('sec_how'));
   {const e=document.getElementById('regMktText');if(e)e.textContent=t('reg_mkt');}
-  {const e=document.getElementById('regTermsText');if(e)e.innerHTML=`${t('terms_agree')} <button type="button" onclick="openM('termsModal')" class="consent-link">${t('terms_link')}</button> ${t('terms_and')} <button type="button" onclick="openM('privacyModal')" class="consent-link">${t('privacy_link')}</button>`;}
+  {const e=document.getElementById('regTermsText');if(e)e.innerHTML=`${t('terms_agree')} <button type="button" onclick="openM('termsModal')" class="consent-link">${t('terms_link')}</button> ${t('terms_and')} <button type="button" onclick="openM('privacyModal')" class="consent-link">${t('privacy_link')}</button>. ${t('terms_xfer')}`;}
   [1,2,3].forEach(i=>{st('how'+i+'T',t('how'+i+'_t'));st('how'+i+'S',t('how'+i+'_s'));st('hs'+i+'T',t('how'+i+'_t'));st('hs'+i+'S',t('how'+i+'_s'));});
   ['nav_home','nav_shop','nav_points','nav_support','nav_account'].forEach((k,i)=>st('tb'+i,t(k)));
 
@@ -478,7 +478,7 @@ function applyTranslations(){
   st('cartTitle2',t('cart_title'));st('cartEmptyText',t('cart_empty'));
   const cartTotalLbl=document.querySelector('#cartFoot .total-row span');if(cartTotalLbl)cartTotalLbl.textContent=t('cart_total')+':';
   const checkoutBtn=document.querySelector('#cartFoot button');if(checkoutBtn)checkoutBtn.textContent=t('cart_checkout');
-  st('consentTitle',t('consent_title'));st('consentAcceptBtn',t('consent_accept'));
+  st('consentTitle',t('consent_title'));st('consentXfer',t('consent_xfer'));st('consentAcceptBtn',t('consent_accept'));
   const cRej=document.querySelector('.consent-reject');if(cRej)cRej.textContent=t('consent_reject');
   st('notifPanelTitle',t('notif_title'));st('faqTitle',t('faq_title'));
 
@@ -763,17 +763,21 @@ window.addEventListener('resize',placeUDrop);window.addEventListener('scroll',pl
 window.toggleUMenu=toggleUMenu;
 document.addEventListener('click',e=>{if(!e.target.closest('#uMenuWrap'))$('uDrop')?.classList.add('hidden');});
 
-/* ══ CONSENT ══ */
+/* ══ CONSENT ══
+   TERMS_VER names the text of the Terms + Privacy the visitor agreed to. It must equal CONSENT_VER in the Worker (worker.test.mjs checks). When the owner changes
+   the legal texts materially he raises both: every visitor then sees the bar once more, and the new acceptance is written to his account on the server (with the version). */
+const TERMS_VER='terms-2026-11';
 function initConsent(){
-  if(LS.getItem('gq_consent'))return;
+  if(LS.getItem('gq_consent')===TERMS_VER)return;
   $('consentBanner')?.classList.remove('hidden');
   const chkT=$('chkTerms'),chkP=$('chkPrivacy'),btn=$('consentAcceptBtn');
   function upd(){if(btn)btn.disabled=!(chkT?.checked&&chkP?.checked);}
   chkT?.addEventListener('change',upd);chkP?.addEventListener('change',upd);
 }
 window.acceptConsent=function(){
-  LS.setItem('gq_consent','1');
+  LS.setItem('gq_consent',TERMS_VER);
   $('consentBanner')?.classList.add('hidden');
+  syncConsents();
   maybePromptRegion();   /* region comes right after consent, never before */
 };
 /* ══ REGIONS (controlled from the admin panel: settings/regions) ══
@@ -824,7 +828,7 @@ function applyRegionConfig(cfg){
   maybePromptRegion();
 }
 function maybePromptRegion(){
-  if(!LS.getItem('gq_consent'))return;                                  /* consent always comes first */
+  if(LS.getItem('gq_consent')!==TERMS_VER)return;                       /* consent always comes first */
   if(!REG_CFG.enabled){if(!S.region)setRegion(REG_CFG.defaultRegion,false,true);return;}
   if(!S.region)openM('regionModal');
 }
@@ -1398,7 +1402,7 @@ async function endSess(fbU){
   try{window.acctOnLogin&&window.acctOnLogin();}catch(e){}                    /* optional new-device alert + saved preferences */
   loadHistory();
   checkAbuse();
-  syncMktIntent();
+  syncConsents();
   const url=new URLSearchParams(window.location.search);if(url.get('ref'))processReferral();
   maybePromptRegion();
   /* older accounts fill the inbox registry the first time they sign in on a device (never blocks, never deletes) */
@@ -1913,15 +1917,18 @@ window.setMkt=async function(cb){
   if(r.data&&r.data.ok){S.udata.mktOn=on;if(RW)RW.mkt=on;toast(t(on?'mkt_saved':'mkt_off_saved'),'tok');}
   else{cb.checked=!on;toast(t('mkt_err'),'terr');}
 };
-/* the choice made on the sign-up form is sent once he is signed in with a confirmed e-mail; it stays queued if the call fails */
-async function syncMktIntent(){
+/* what he agreed to in the browser (the Terms text version, and the optional promotional-mail box on the sign-up form) is written to his account on the server
+   once he is signed in with a confirmed e-mail — with the time and the text version, so it can be proven later. It stays queued if the call fails. */
+async function syncConsents(){
   try{
     if(!S.user||!S.udata)return;
-    const k='gq_mkt_'+String(S.user.email||'').toLowerCase();
-    if(LS.getItem(k)!=='1')return;
-    if(S.udata.mktOn===true){LS.removeItem(k);return;}
-    const r=await wkCall('/account/prefs',{marketing:true,src:'signup'});
-    if(r.data&&r.data.ok){LS.removeItem(k);S.udata.mktOn=true;if(RW)RW.mkt=true;}
+    const k='gq_mkt_'+String(S.user.email||'').toLowerCase(),queuedM=LS.getItem(k)==='1';
+    if(queuedM&&S.udata.mktOn===true)LS.removeItem(k);
+    const wantM=queuedM&&S.udata.mktOn!==true,wantT=LS.getItem('gq_consent')===TERMS_VER&&S.udata.termsVer!==TERMS_VER;
+    if(!wantM&&!wantT)return;
+    const body={src:wantM?'signup':'banner'};if(wantM)body.marketing=true;if(wantT)body.terms=true;
+    const r=await wkCall('/account/prefs',body);
+    if(r.data&&r.data.ok){if(wantM){LS.removeItem(k);S.udata.mktOn=true;if(RW)RW.mkt=true;}if(wantT)S.udata.termsVer=TERMS_VER;}
   }catch(e){}
 }
 /* a customer who opens the checkout and leaves: the server remembers what he was buying (his own cart, in his own account) for one gentle reminder */

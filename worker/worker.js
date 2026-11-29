@@ -69,7 +69,7 @@ export default {
 
     try {
       const routes = {
-        '/health':                 () => json({ ok: true, v: 17 }, 200, cors),
+        '/health':                 () => json({ ok: true, v: 18 }, 200, cors),
         '/maintenance':            () => handleMaintenance(request, env, cors),
         '/ticker':                 () => handleTicker(request, env, cors),
         '/stats/visit':            () => handleVisit(request, env, cors, ctx),
@@ -1157,25 +1157,34 @@ const algHour = () => new Date(Date.now() + 3600000).getUTCHours();   // Algeria
 const inQuiet = (h, from, to) => from === to ? false : (from > to ? (h >= from || h < to) : (h >= from && h < to));
 
 /* ── consent: /account/prefs  { marketing: true|false, src } ── */
-async function logConsent(env, request, g, on, src) {
+async function logConsent(env, request, g, type, on, src) {
   try {
-    const ip = clientIp(request);
-    await fsCommit(env, [fsWrite(env, `consent_log/${randomId(20)}`, { fields: { uid: g.uid, email: cleanText(g.claims.email || '', 120), type: 'marketing', on, ver: CONSENT_VER, src: cleanText(src, 16), ip: (await sha256Hex('ip|' + ip)).slice(0, 16), ua: cleanText(request.headers.get('User-Agent') || '', 120) }, transforms: { serverTime: ['ts'] } })]);
+    const ip = clientIp(request), sec = unsubSecret(env);
+    // keyed hash when the secret exists: a plain hash of an IPv4 address can be reversed by trying every address
+    const ipH = (sec ? await hmacHex(sec, 'ip|' + ip) : await sha256Hex('ip|' + ip)).slice(0, 16);
+    await fsCommit(env, [fsWrite(env, `consent_log/${randomId(20)}`, { fields: { uid: g.uid, email: cleanText(g.claims.email || '', 120), type, on, ver: CONSENT_VER, src: cleanText(src, 16), ip: ipH, ua: cleanText(request.headers.get('User-Agent') || '', 120) }, transforms: { serverTime: ['ts'] } })]);
   } catch (e) { console.error('CONSENT_LOG_FAIL ' + e.message); }
 }
+// POST /account/prefs { marketing?: boolean, terms?: true, src } — what the customer agreed to, with the time and the TEXT VERSION, kept on the server
 async function handleAccountPrefs(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
-  if (typeof g.body.marketing !== 'boolean') return json({ error: 'Invalid data' }, 400, cors);
-  const on = g.body.marketing, src = ['signup', 'profile', 'prompt'].includes(g.body.src) ? g.body.src : 'profile';
+  const hasM = typeof g.body.marketing === 'boolean', hasT = g.body.terms === true;
+  if (!hasM && !hasT) return json({ error: 'Invalid data' }, 400, cors);
+  const on = hasM ? g.body.marketing : false, src = ['signup', 'profile', 'prompt', 'banner'].includes(g.body.src) ? g.body.src : 'profile';
+  const did = { m: false, t: false };
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {
+    did.m = did.t = false;                                                      // the callback may run again on a retry
     if (!cur.exists) return { abort: 'nouser' };
-    if ((cur.data.mktOn === true) === on && cur.data.mktVer === CONSENT_VER) return { abort: 'same' };
-    return { fields: { mktOn: on, mktVer: CONSENT_VER, mktSrc: src }, transforms: { serverTime: ['mktAt'] } };
+    const f = {}, tf = [];
+    if (hasM && !((cur.data.mktOn === true) === on && cur.data.mktVer === CONSENT_VER)) { f.mktOn = on; f.mktVer = CONSENT_VER; f.mktSrc = src; tf.push('mktAt'); did.m = true; }
+    if (hasT && cur.data.termsVer !== CONSENT_VER) { f.termsVer = CONSENT_VER; f.termsSrc = src; tf.push('termsAt'); did.t = true; }
+    if (!did.m && !did.t) return { abort: 'same' };
+    return { fields: f, transforms: { serverTime: tf } };
   });
   if (res.aborted && res.abort === 'nouser') return json({ ok: false, reason: 'nouser' }, 404, cors);
   if (!res.ok && !res.aborted) return json({ error: 'Please try again' }, 503, cors);
-  if (!res.aborted) await logConsent(env, request, g, on, src);
-  return json({ ok: true, marketing: on }, 200, cors);
+  if (!res.aborted) { if (did.m) await logConsent(env, request, g, 'marketing', on, src); if (did.t) await logConsent(env, request, g, 'terms', true, src); }
+  return json({ ok: true, ...(hasM ? { marketing: on } : {}), ...(hasT ? { terms: true } : {}) }, 200, cors);
 }
 
 /* ── the one-click unsubscribe from a retention mail: /mkt/unsubscribe?u=<uid>&t=<signed> (no Origin: a mail app opens it) ── */
