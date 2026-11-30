@@ -619,3 +619,49 @@ async function diagMail(){
   else aToast('فشل الإرسال: '+(d.detail||('رمز '+r.status)),'err',9000);
   diagRun();
 }
+
+
+/* ══ QUICK SWITCHES (top of the Dashboard) ══
+   Maintenance and "pause points & rewards" are the same two fields of settings/maintenance as in Settings (the Worker and the store already obey them);
+   this is just a door that is impossible to miss. The third tile says, in plain words, whether THIS phone/computer will get an order alert when the panel is closed. */
+async function qsLoad(){
+  let m={};
+  try{const d=await db.collection('settings').doc('maintenance').get();m=d.exists?d.data():{};}catch(e){m=null;}
+  const mt=document.getElementById('qsMaint'),pt=document.getElementById('qsPts');if(!mt||!pt)return;
+  const set=(tile,st,cls,txt)=>{document.getElementById(tile).className='qs-tile '+cls;document.getElementById(st).textContent=txt;};
+  if(m===null){set('qsMaintTile','qsMaintSt','bad','تعذّرت القراءة — تحقق من الاتصال وقواعد Firestore');set('qsPtsTile','qsPtsSt','bad','تعذّرت القراءة');mt.disabled=pt.disabled=true;}
+  else{
+    mt.disabled=pt.disabled=false;
+    mt.checked=m.active===true;pt.checked=m.pointsOff!==true;   /* the switch reads "on = the points system is RUNNING" */
+    set('qsMaintTile','qsMaintSt',m.active===true?'warn':'on',m.active===true?'الموقع متوقف عن الزوار الآن':'الموقع يعمل ومتاح للجميع');
+    set('qsPtsTile','qsPtsSt',m.pointsOff===true?'warn':'on',m.pointsOff===true?'متوقف مؤقتاً: لا نقاط ولا مكافآت ولا عجلة ولا استبدال':'يعمل: النقاط والمكافآت تُمنح وتُستبدل');
+  }
+  try{qsPushState();}catch(e){}
+}
+async function qsMaint(){
+  const on=document.getElementById('qsMaint').checked,el=document.getElementById('maintenanceMode');
+  if(on&&!confirm('تفعيل وضع الصيانة؟ سيرى الزوار صفحة الصيانة بدل المتجر حتى تطفئه.')){document.getElementById('qsMaint').checked=false;return;}
+  if(el)el.checked=on;
+  try{await db.collection('settings').doc('maintenance').set({active:on},{merge:true});aToast(on?'وضع الصيانة مفعّل':'الموقع متاح','ok');}
+  catch(e){aToast('تعذّر الحفظ: '+errCode(e),'err');}
+  qsLoad();
+}
+async function qsPts(){
+  const run=document.getElementById('qsPts').checked,off=!run;
+  if(off&&!confirm('إيقاف نظام النقاط والمكافآت؟ لن تُمنح نقاط ولا مكافأة يومية ولا عجلة ولا إحالة، ولن يستبدل أحد مكافأة حتى تعيد تشغيله. الطلبات التي تُسلَّم أثناء الإيقاف لا تأخذ نقاطاً بأثر رجعي.')){document.getElementById('qsPts').checked=true;return;}
+  const el=document.getElementById('pointsOffMode');if(el)el.checked=off;
+  try{await db.collection('settings').doc('maintenance').set({pointsOff:off},{merge:true});aToast(off?'تم إيقاف نظام النقاط':'تم تشغيل نظام النقاط','ok');}
+  catch(e){aToast('تعذّر الحفظ: '+errCode(e),'err');}
+  qsLoad();
+}
+async function qsPushState(){
+  const tile=document.getElementById('qsPushTile'),st=document.getElementById('qsPushSt'),b=document.getElementById('qsPushBtn');if(!tile)return;
+  const set=(cls,txt,btn)=>{tile.className='qs-tile '+cls;st.textContent=txt;b.style.display=btn?'':'none';if(btn)b.textContent=btn;};
+  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent),standalone=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;
+  if(!PUSH_OK){set('bad',ios&&!standalone?'على iPhone: افتح اللوحة في Safari ← مشاركة ← «إضافة إلى الشاشة الرئيسية» ثم افتح الأيقونة الجديدة وفعّل الإشعارات.':'هذا المتصفح لا يدعم الإشعارات. استخدم Chrome أو Safari (مثبّتاً على الشاشة الرئيسية).','');return;}
+  if(Notification.permission==='denied'){set('bad','الإشعارات محظورة لهذا الموقع: اضغط القفل بجانب العنوان واسمح بها ثم أعد تحميل الصفحة.','');return;}
+  const here=await pushLocalSub();
+  if(!here){set('warn','غير مفعّلة على هذا الجهاز — لن تصلك الطلبات وأنت خارج اللوحة.','تفعيل الآن');return;}
+  set('on','مفعّلة على هذا الجهاز: يصلك إشعار بكل طلب حتى والمتصفح مغلق.','');
+}
+async function qsPushGo(){await pushEnable();qsPushState();}

@@ -128,6 +128,12 @@ kbd{font-family:var(--f);font-size:10.5px;font-weight:600;color:var(--dim);borde
 @keyframes pgIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
 /* ══ STAT TILES ══ */
+.qs-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.qs-tile{border:1px solid var(--brd);background:var(--d3);padding:12px 14px;border-radius:2px;min-width:0}
+.qs-top{display:flex;align-items:center;gap:10px;font-size:14px}
+.qs-st{margin-top:8px;font-size:12.5px;color:var(--mid);line-height:1.7}
+.qs-tile.on{border-color:rgba(40,200,138,.45)}.qs-tile.warn{border-color:rgba(255,190,70,.55)}.qs-tile.warn .qs-st{color:#FFBE46}.qs-tile.bad{border-color:rgba(255,92,108,.5)}.qs-tile.bad .qs-st{color:var(--red)}
+@media(max-width:900px){.qs-grid{grid-template-columns:1fr}}
 .stats-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
 .stat-card{background:var(--d2);border:1px solid var(--brd);border-radius:2px;padding:16px;position:relative;transition:border-color .15s}
 .stat-card:hover{border-color:var(--brdh)}
@@ -512,6 +518,25 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 
       <!-- DASHBOARD -->
       <div id="tab-dashboard" class="tab-panel on">
+        <!-- QUICK SWITCHES: the three things the owner reaches for in a hurry (they used to sit at the bottom of Settings) -->
+        <div class="sec qs" id="quickSw">
+          <div class="sec-title"><i class="fa-solid fa-toggle-on"></i> مفاتيح سريعة</div>
+          <div class="qs-grid">
+            <div class="qs-tile" id="qsMaintTile">
+              <div class="qs-top"><label class="toggle"><input type="checkbox" id="qsMaint" onchange="qsMaint()" aria-label="وضع الصيانة"><span class="toggle-sl"></span></label><b>وضع الصيانة</b></div>
+              <div class="qs-st" id="qsMaintSt">جارٍ القراءة…</div>
+            </div>
+            <div class="qs-tile" id="qsPtsTile">
+              <div class="qs-top"><label class="toggle"><input type="checkbox" id="qsPts" onchange="qsPts()" aria-label="نظام النقاط والمكافآت"><span class="toggle-sl"></span></label><b>نظام النقاط والمكافآت</b></div>
+              <div class="qs-st" id="qsPtsSt">جارٍ القراءة…</div>
+            </div>
+            <div class="qs-tile" id="qsPushTile">
+              <div class="qs-top"><i class="fa-solid fa-bell" style="color:var(--cyan)"></i><b>إشعارات الطلبات على جوالك</b></div>
+              <div class="qs-st" id="qsPushSt">جارٍ الفحص…</div>
+              <button id="qsPushBtn" class="btn btn-c" style="display:none;margin-top:8px" onclick="qsPushGo()"></button>
+            </div>
+          </div>
+        </div>
         <div class="stats-row">
           <div class="stat-card"><span class="stat-ico"><i class="fa-solid fa-inbox"></i></span><span class="stat-val" id="st-orders">—</span><span class="stat-lbl">إجمالي الطلبات</span></div>
           <div class="stat-card act"><span class="stat-ico"><i class="fa-solid fa-hourglass-half"></i></span><span class="stat-val" id="st-pending">—</span><span class="stat-lbl">قيد المراجعة</span></div>

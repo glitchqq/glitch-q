@@ -150,6 +150,7 @@ async function refreshAll(){const on=document.querySelector('.tab-panel.on')?.id
 /* ══ DASHBOARD ══ */
 const STATUS_AR={pending:'قيد المراجعة',processing:'معالجة',done:'مكتمل',rejected:'مرفوض'};
 async function loadDashboard(){
+  try{qsLoad();}catch(e){}
   try{
     const[ordersSnap,usersSnap,ratingsSnap,reportsSnap,statsSnap]=await Promise.all([
       db.collection('orders').get(),db.collection('users').get(),
@@ -1354,8 +1355,9 @@ async function togglePointsOff(){
   if(on&&!confirm('إيقاف نظام النقاط؟ لن تُمنح نقاط ولن يستبدل أحد مكافأة حتى تعيد تشغيله، والطلبات التي تُسلَّم أثناء الإيقاف لا تأخذ نقاطاً بأثر رجعي.')){el.checked=false;return;}
   try{await db.collection('settings').doc('maintenance').set({pointsOff:on},{merge:true});aToast(on?'تم إيقاف نظام النقاط':'تم تشغيل نظام النقاط','ok');}
   catch(e){el.checked=!on;aToast('تعذّر الحفظ: '+errCode(e),'err');}
+  try{qsLoad();}catch(e){}
 }
-async function toggleMaintenance(){const on=document.getElementById('maintenanceMode').checked;try{await db.collection('settings').doc('maintenance').set({active:on},{merge:true});aToast(on?'وضع الصيانة مفعّل':'الموقع متاح','ok');}catch(e){aToast('خطأ','err');}}
+async function toggleMaintenance(){const on=document.getElementById('maintenanceMode').checked;try{await db.collection('settings').doc('maintenance').set({active:on},{merge:true});aToast(on?'وضع الصيانة مفعّل':'الموقع متاح','ok');}catch(e){aToast('خطأ','err');}try{qsLoad();}catch(e){}}
 async function resetVisitors(){if(!confirm('إعادة تعيين عداد الزيارات إلى صفر؟'))return;try{await db.collection('settings').doc('stats').set({visitors:0});aToast('تم إعادة التعيين','ok');}catch(e){aToast('خطأ','err');}}
 async function saveTicker(){const txt=document.getElementById('tickerTxt').value.trim();if(!txt){aToast('أدخل النص','err');return;}try{await db.collection('settings').doc('ticker').set({text:txt});aToast('تم حفظ النص','ok');}catch(e){aToast('خطأ','err');}}
 
