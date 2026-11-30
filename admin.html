@@ -776,6 +776,14 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
             <div style="flex:1"><label class="form-label">انتهاء صلاحية النقاط بعد (أشهر بلا شراء مُسلَّم) — 0 = لا تنتهي أبداً</label><input type="number" id="ecExpiry" class="adm-inp" min="0" max="36" oninput="ecoDirty()"></div>
             <div style="flex:1"></div>
           </div>
+          <div class="sec-title" style="margin-top:18px"><i class="fa-solid fa-calendar-check"></i> المهام اليومية — نقاط ثابتة</div>
+          <p class="pf-hint" style="margin-bottom:10px">أرقام ثابتة تظهر للزبون كما هي (لا نطاقات ولا حظ). هذه نقاط <b>مجانية</b>: لا تدخل صندوق المكافآت، فتبقى مقفلة حتى تأتي مشتريات حقيقية تموّلها — لذلك لا خسارة عليك مهما جمع.</p>
+          <div class="form-row">
+            <div style="flex:1"><label class="form-label">تسجيل الدخول اليومي (نقاط كل يوم، 0–5)</label><input type="number" id="ecCheckin" class="adm-inp" min="0" max="5" oninput="ecoDirty()"></div>
+            <div style="flex:1"><label class="form-label">مكافأة اليوم السابع المتتالي (نقاط إضافية، 0–20)</label><input type="number" id="ecWeek" class="adm-inp" min="0" max="20" oninput="ecoDirty()"></div>
+            <div style="flex:1"><label class="form-label">العجلة اليومية (نقاط ثابتة كل 24 ساعة، 0–10)</label><input type="number" id="ecWheel" class="adm-inp" min="0" max="10" oninput="ecoDirty()"></div>
+          </div>
+          <div class="adm-card" id="ecFree" style="margin-top:8px"></div>
           <p class="pf-hint" style="margin-top:6px">كل طلب يُسلَّم يعيد العدّاد من جديد. الانتهاء يُصفّر النقاط وحصّتها من «صندوق المكافآت» معاً، فلا يبقى على المتجر أي التزام. تُخبَر الزبائن قبل الانتهاء برسالة (إن فعّلتَ الرسائل أدناه).</p>
         </div>
 

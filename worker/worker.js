@@ -1849,12 +1849,11 @@ async function handleReportCreate(request, env, cors) {
 ═══════════════════════════════════════ */
 // Free points (daily check-in, wheel) are small on purpose AND locked: they can only be redeemed
 // up to the customer's reward pool, which is filled exclusively from profit on delivered orders.
-const STREAK_BONUS = [1, 1, 1, 2, 2, 2, 3];
-// order and weights must match SPIN_SEGMENTS in script.js
-const SPIN_SEGMENTS = [
-  { pts: 1, prob: 35 }, { pts: 2, prob: 30 }, { pts: 3, prob: 20 }, { pts: 5, prob: 10 },
-  { pts: 8, prob: 4 }, { pts: 15, prob: 1 }, { pts: 0, prob: 0 },
-];
+// The daily missions pay FIXED amounts (settings/economics: checkinPts, weekBonusPts, wheelPts) — no ranges, no luck.
+//   · check-in: checkinPts every day, plus weekBonusPts on every 7th consecutive day (the counter keeps running; the bonus repeats each 7 days)
+//   · wheel:    wheelPts every 24 h; the server only picks which of the SPIN_SLOTS slices the animation stops on (all slices pay the same)
+// They never touch the reward pool, so they stay locked until real purchases fund them (see "Profit-funded rewards").
+const SPIN_SLOTS = 6;                                 // = SPIN_SEGMENTS.length in script.js
 
 /* ───── Profit-funded rewards ─────
    settings/economics (owner-only document) holds the cost prices and the reward rules; it is never sent to browsers.
@@ -1864,6 +1863,7 @@ const SPIN_SEGMENTS = [
    Keep ECON_DEFAULTS / normEcon identical to econ.js (worker.test.mjs checks that they agree). */
 const ECON_DEFAULTS = {
   marginPct: 5, earnPct: 40, refPct: 40, refMaxPts: 80, refMinOrderDZD: 2000, ptDZD: 10, expiryMonths: 12,
+  checkinPts: 1, weekBonusPts: 3, wheelPts: 2,
   rewards: [
     { id: 'r5', name: 'بطاقة PS Store 5€', nameEn: 'PS Store 5€ card', priceDZD: 1600 },
     { id: 'r15', name: 'بطاقة PS Store 15€', nameEn: 'PS Store 15€ card', priceDZD: 4500 },
@@ -1883,6 +1883,9 @@ function normEcon(raw) {
     refMinOrderDZD: Math.floor(econNum(r.refMinOrderDZD, D.refMinOrderDZD, 0, 1e6)),
     ptDZD: Math.floor(econNum(r.ptDZD, D.ptDZD, 1, 1000)),
     expiryMonths: Math.floor(econNum(r.expiryMonths, D.expiryMonths, 0, 36)),
+    checkinPts: Math.floor(econNum(r.checkinPts, D.checkinPts, 0, 5)),
+    weekBonusPts: Math.floor(econNum(r.weekBonusPts, D.weekBonusPts, 0, 20)),
+    wheelPts: Math.floor(econNum(r.wheelPts, D.wheelPts, 0, 10)),
   };
   if (e.earnPct + e.refPct > 90) e.refPct = Math.max(0, 90 - e.earnPct);            // the store always keeps at least 10% of the profit
   const list = Array.isArray(r.rewards) ? r.rewards : D.rewards;
@@ -1929,29 +1932,29 @@ function normDay(v) {
 
 async function handleStreak(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
-  if (await pointsPaused(env)) return json({ ok: false, reason: 'paused' }, 200, cors);
+  const [paused, e] = await Promise.all([pointsPaused(env), loadEcon(env)]);
+  if (paused) return json({ ok: false, reason: 'paused' }, 200, cors);
   const today = dzDay(), yesterday = dzDay(-1);
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {
     if (!cur.exists) return { abort: 'nouser' };
     const last = normDay(cur.data.lastLogin);
     if (last === today) return { abort: 'done' };
     const streak = last === yesterday ? (Number(cur.data.streak) || 0) + 1 : 1;
-    const bonus = STREAK_BONUS[Math.min(streak - 1, STREAK_BONUS.length - 1)];
-    return { fields: { streak, lastLogin: today }, transforms: { inc: { points: bonus } }, _bonus: bonus, _streak: streak };
+    const week = streak % 7 === 0;                                           // every 7th consecutive day pays the weekly bonus on top of the daily amount
+    const bonus = e.checkinPts + (week ? e.weekBonusPts : 0);
+    return { fields: { streak, lastLogin: today }, transforms: bonus ? { inc: { points: bonus } } : {}, _bonus: bonus, _streak: streak, _week: week };
   });
   if (res.aborted) return json({ ok: false, reason: res.abort }, res.abort === 'done' ? 200 : 404, cors);
   if (!res.ok) return json({ error: 'Please try again' }, 503, cors);
-  return json({ ok: true, bonus: res.out._bonus, streak: res.out._streak, lastLogin: today, points: (Number(res.cur.data.points) || 0) + res.out._bonus }, 200, cors);
+  return json({ ok: true, bonus: res.out._bonus, streak: res.out._streak, week: res.out._week, lastLogin: today, points: (Number(res.cur.data.points) || 0) + res.out._bonus }, 200, cors);
 }
 
 async function handleSpin(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
-  if (await pointsPaused(env)) return json({ ok: false, reason: 'paused' }, 200, cors);
+  const [paused, e] = await Promise.all([pointsPaused(env), loadEcon(env)]);
+  if (paused) return json({ ok: false, reason: 'paused' }, 200, cors);
   const now = Date.now();
-  const total = SPIN_SEGMENTS.reduce((s, p) => s + p.prob, 0);
-  let r = randomInt(total * 100) / 100, idx = 0;
-  for (let i = 0; i < SPIN_SEGMENTS.length; i++) { r -= SPIN_SEGMENTS[i].prob; if (r < 0) { idx = i; break; } }
-  const prize = SPIN_SEGMENTS[idx];
+  const idx = randomInt(SPIN_SLOTS), prize = { pts: e.wheelPts };             // fixed prize; the slice is only where the animation stops
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {
     if (!cur.exists) return { abort: 'nouser' };
     const last = Number(cur.data.lastSpinAt) || 0;
@@ -1984,6 +1987,7 @@ async function handleRewards(request, env, cors) {
   const mult = x => Math.round(effEarnPct(e, x) / Math.max(1, e.earnPct) * 100) / 100;
   return json({
     ok: true, paused, points, redeemablePts: red, lockedPts: points - red, ptDZD: e.ptDZD, refMaxPts: e.refMaxPts, refMinOrderDZD: e.refMinOrderDZD,
+    checkinPts: e.checkinPts, weekBonusPts: e.weekBonusPts, wheelPts: e.wheelPts,   // the daily missions' fixed amounts (shown on the missions list)
     rewards: e.rewards.map(r => ({ id: r.id, name: r.name, nameEn: r.nameEn, pts: rewardPts(r, e) })),
     tier: { id: tier.id, name: tier.name, nameEn: tier.nameEn, icon: tier.icon, mult: mult(tier.boost) },
     nextTier: nt ? { id: nt.tier.id, name: nt.tier.name, nameEn: nt.tier.nameEn, icon: nt.tier.icon, mult: mult(nt.tier.boost), ordersLeft: nt.ordersLeft, spendLeft: nt.spendLeft, progress: Math.round(nt.progress * 100) / 100 } : null,

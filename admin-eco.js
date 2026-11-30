@@ -74,12 +74,13 @@ function ecoVal(id){return document.getElementById(id).value;}
 function ecoRaw(){
   const costs={};document.querySelectorAll('.eco-cost').forEach(i=>{const v=Math.floor(Number(i.value));if(v>0)costs[i.dataset.id]=v;});
   const rewards=[...document.querySelectorAll('.eco-rw')].map(r=>({id:r.dataset.id,name:r.querySelector('.rw-n').value,nameEn:r.querySelector('.rw-e').value,priceDZD:r.querySelector('.rw-p').value,prodId:r.querySelector('.rw-l').value}));
-  return {marginPct:ecoVal('ecMargin'),earnPct:ecoVal('ecEarn'),refPct:ecoVal('ecRef'),refMaxPts:ecoVal('ecRefMax'),refMinOrderDZD:ecoVal('ecRefMin'),ptDZD:ecoVal('ecPt'),expiryMonths:ecoVal('ecExpiry'),costs,rewards};
+  return {marginPct:ecoVal('ecMargin'),earnPct:ecoVal('ecEarn'),refPct:ecoVal('ecRef'),refMaxPts:ecoVal('ecRefMax'),refMinOrderDZD:ecoVal('ecRefMin'),ptDZD:ecoVal('ecPt'),expiryMonths:ecoVal('ecExpiry'),checkinPts:ecoVal('ecCheckin'),weekBonusPts:ecoVal('ecWeek'),wheelPts:ecoVal('ecWheel'),costs,rewards};
 }
 function ecoFill(e){
   document.getElementById('ecEarn').value=e.earnPct;document.getElementById('ecRef').value=e.refPct;document.getElementById('ecRefMax').value=e.refMaxPts;
   document.getElementById('ecRefMin').value=e.refMinOrderDZD;document.getElementById('ecMargin').value=e.marginPct;document.getElementById('ecPt').value=e.ptDZD;
   document.getElementById('ecExpiry').value=e.expiryMonths;
+  document.getElementById('ecCheckin').value=e.checkinPts;document.getElementById('ecWeek').value=e.weekBonusPts;document.getElementById('ecWheel').value=e.wheelPts;
 }
 function prodLabel(p){return `${p.name||p.id} ${p.cur==='month'?p.val+' شهر':p.cur==='copy'?'':(p.val||'')+(p.sym||'')} ${p.sub?'· '+p.sub:''}`.trim();}
 function ecoRenderCosts(){
@@ -114,8 +115,13 @@ function ecoDirty(){
   /* only the computed columns refresh while typing: the inputs keep focus */
   const rows=GQEcon.simulate(allProds,e,ECO_RATES),box=document.getElementById('ecoCosts');
   if(box){box.querySelectorAll('.eco-row:not(.eco-h)').forEach((row,i)=>{const r=rows[i];if(!r)return;const c=row.children;c[1].textContent=dzd(r.price);c[3].textContent=dzd(r.profit)+(r.known?'':' ~');c[3].className=r.profit<=0?'neg':'pos';c[4].textContent=r.marginPct+'%';c[5].textContent=r.pts;c[6].textContent=r.refPts;row.classList.toggle('bad',r.profit<=0);});}
-  ecoRenderAudit(e);
+  ecoRenderAudit(e);ecoRenderFree(e);
   const m=document.getElementById('ecoMsg');if(m)m.textContent='تغييرات غير محفوظة';
+}
+/* What the daily missions can add up to — shown in plain numbers so the choice is made with open eyes (the points are free and locked behind real purchases). */
+function ecoRenderFree(e){
+  const box=document.getElementById('ecFree');if(!box)return;const f=GQEcon.freePts(e);
+  box.innerHTML=`<i class="fa-solid fa-calculator" style="color:var(--cyan)"></i> أقصى ما يجمعه عميل لا يفوّت يوماً: <b>${f.perDay}</b> نقطة يومياً · <b>${f.perWeek}</b> أسبوعياً · <b>${f.perMonth}</b> شهرياً (≈ ${dzd(f.valueMonthDZD)} قيمة اسمية مقفلة).`+(f.cheapest&&f.daysToCheapest?` يحتاج نحو <b>${f.daysToCheapest}</b> يوماً من النقاط المجانية وحدها ليبلغ نقاط أرخص مكافأة (${f.cheapest}) — ولا يستطيع استبدالها إلا إذا غطّاها رصيده من أرباحك عليه.`:'');
 }
 function ecoRenderAudit(e){
   const list=GQEcon.audit(e,allProds,ECO_RATES);
@@ -138,7 +144,7 @@ async function ecoProbeRules(){
 
 async function loadEconomy(){
   const [e]=await Promise.all([ensureEcon(true),ensureProds()]);
-  ecoFill(e);ecoRenderCosts();ecoRenderRewards(e.rewards);ecoRenderAudit(e);
+  ecoFill(e);ecoRenderCosts();ecoRenderRewards(e.rewards);ecoRenderAudit(e);ecoRenderFree(e);
   document.getElementById('ecoMsg').textContent='';
   ecoLoadLedger();ecoLoadClaims();
   retLoad();
@@ -199,7 +205,7 @@ async function ecoSave(){
   try{
     await db.collection('settings').doc('economics').set(e);ECON=e;
     document.getElementById('ecoMsg').textContent='تم الحفظ';aToast('تم حفظ قواعد الأرباح والنقاط','ok');
-    ecoFill(e);ecoRenderCosts();ecoRenderRewards(e.rewards);ecoRenderAudit(e);
+    ecoFill(e);ecoRenderCosts();ecoRenderRewards(e.rewards);ecoRenderAudit(e);ecoRenderFree(e);
   }catch(err){aToast('خطأ: '+err.message,'err');}
   finally{btn.disabled=false;}
 }

@@ -588,10 +588,11 @@ html[dir="ltr"] .hs-cue{left:auto;right:max(30px,calc((100vw - 1240px)/2 + 24px)
 .rw-sec{background:var(--card);border:1px solid var(--brd);border-radius:3px;padding:20px}
 .rw-sec-ttl{font-size:15px;font-weight:800;margin-bottom:14px;display:flex;align-items:center;gap:8px}
 .streak-days{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:14px 0}
-.sday{width:38px;height:46px;border-radius:3px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:rgba(245,34,63,.06);border:1px solid var(--brd);color:var(--dim);font-size:10px;font-weight:700;transition:all .2s}
+.sday{width:38px;min-height:52px;height:auto;border-radius:3px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:rgba(245,34,63,.06);border:1px solid var(--brd);color:var(--dim);font-size:10px;font-weight:700;transition:all .2s}
 .sday.done{background:rgba(245,34,63,.15);border-color:var(--violet);color:var(--violet)}
 .sday.today{border-color:var(--gold);color:var(--gold);box-shadow:0 0 12px rgba(245,158,11,.35)}
 .sday i{font-size:13px}
+.sday small{font-size:10px;line-height:1;opacity:.85;direction:ltr}
 .badges-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .bdg{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 6px;background:rgba(245,34,63,.06);border:1px solid var(--brd);border-radius:3px;text-align:center;transition:all .2s}
 .bdg:hover{border-color:var(--brd2)}

@@ -169,15 +169,16 @@ function seed() {
   const src = readFileSync(new URL('../script.js', import.meta.url), 'utf8');
   const grab = re => re.exec(src)[0];
   const ctx = {};
-  vm.runInNewContext(grab(/const RATES=[^\n]+/).replace('const ', 'this.') + ';' + grab(/const SPIN_SEGMENTS=\[[\s\S]*?\n\];/).replace('const ', 'this.'), ctx);
+  vm.runInNewContext(grab(/const RATES=[^\n]+/).replace('const ', 'this.') + ';' + grab(/const SPIN_SEGMENTS=\[[^\n]*\n/).replace('const ', 'this.'), ctx);
   const w = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
   const wRates = vm.runInNewContext('(' + /const RATES = (\{[^}]+\})/.exec(w)[1] + ')');
   ck('RATES identical in worker and script.js', JSON.stringify(wRates) === JSON.stringify(ctx.RATES), JSON.stringify([wRates, ctx.RATES]));
   const adminSrc = readFileSync(new URL('../admin.js', import.meta.url), 'utf8');
   const aRates = vm.runInNewContext('(' + /const PF_RATES=(\{[^}]+\})/.exec(adminSrc)[1] + ')');
   ck('RATES identical in worker and the admin price hint (admin.js)', JSON.stringify(aRates) === JSON.stringify(wRates), JSON.stringify([aRates, wRates]));
-  const wSp = vm.runInNewContext(/const SPIN_SEGMENTS = (\[[\s\S]*?\n\]);/.exec(w)[1]);
-  ck('SPIN_SEGMENTS (pts/prob order) identical', JSON.stringify(wSp.map(m => [m.pts, m.prob])) === JSON.stringify(ctx.SPIN_SEGMENTS.map(m => [m.pts, m.prob])));
+  const wSlots = Number(/const SPIN_SLOTS = (\d+)/.exec(w)[1]);
+  ck('the wheel has the same number of slices in the Worker and in script.js (the server picks the slice the animation stops on)', wSlots === ctx.SPIN_SEGMENTS.length && wSlots >= 2, JSON.stringify([wSlots, ctx.SPIN_SEGMENTS.length]));
+  ck('script.js has NO random prize table any more (no pts/prob per slice) — the wheel pays one fixed amount', ctx.SPIN_SEGMENTS.every(m => m.pts === undefined && m.prob === undefined));
 }
 
 { // Google rotates signing keys: a token signed by a key published AFTER the cache was filled must still verify
@@ -351,7 +352,7 @@ ck('streak: first claim → +1, streak 1', s === 200 && j.ok && j.bonus === 1 &&
 [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('streak: second claim same day refused', j.ok === false && j.reason === 'done' && get('users/u1').points === 6, JSON.stringify(j));
 function dzToday(off = 0) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + off * 86400000)); }
 put('users/u2', { points: 10, streak: 6, lastLogin: dzToday(-1) });
-[s, j] = await call('/account/streak', { idToken: await tok('u2') }); ck('streak: consecutive day → streak 7, bonus 3 (free points are small)', j.ok && j.streak === 7 && j.bonus === 3 && get('users/u2').points === 13, JSON.stringify(j));
+[s, j] = await call('/account/streak', { idToken: await tok('u2') }); ck('streak: consecutive day → streak 7 pays the fixed daily 1 + the weekly bonus 3 = 4', j.ok && j.streak === 7 && j.bonus === 4 && j.week === true && get('users/u2').points === 14, JSON.stringify(j));
 put('users/u3', { points: 10, streak: 6, lastLogin: dzToday(-3) });
 [s, j] = await call('/account/streak', { idToken: await tok('u3') }); ck('streak: gap resets to 1', j.streak === 1 && j.bonus === 1, JSON.stringify(j));
 { const legacy = new Date(dzToday(-1) + 'T12:00:00Z').toDateString();   // what older accounts stored: the browser's toDateString()
@@ -362,15 +363,31 @@ ck('streak: concurrent double-claim paid once', get('users/u1').points === 6, ge
 
 seed();
 [s, j] = await call('/account/spin', { idToken: await tok('u1') });
-ck('spin: server picks prize, points credited, index valid', s === 200 && j.ok && j.index >= 0 && j.index < 7 && get('users/u1').points === 5 + j.pts, JSON.stringify(j));
+ck('spin: fixed prize (2) credited, slice index valid', s === 200 && j.ok && j.index >= 0 && j.index < 6 && j.pts === 2 && get('users/u1').points === 7, JSON.stringify(j));
 const idx1 = j.index;
 [s, j] = await call('/account/spin', { idToken: await tok('u1') }); ck('spin: second spin within 24h refused with remaining time', j.ok === false && j.reason === 'wait' && j.remainingMs > 80000000, JSON.stringify(j));
 { const rs = await Promise.all([1, 2, 3, 4].map(async () => call('/account/spin', { idToken: await tok('u2') }))); ck('spin: 4 concurrent spins → exactly one succeeds', rs.filter(r => r[1].ok).length === 1, JSON.stringify(rs.map(r => r[1].ok))); }
-{ // distribution
-  const counts = new Array(7).fill(0); const N = 3000;
-  for (let i = 0; i < N; i++) { const u = 'sp' + i; put('users/' + u, { points: 0 }); const [, r] = await call('/account/spin', { idToken: await mk({ sub: u }) }, { ip: fresh() }); counts[r.index]++; }
-  const w = [35, 30, 20, 10, 4, 1, 0]; const dev = counts.map((c, i) => Math.abs(c / N * 100 - w[i]));
-  ck('spin: prize distribution matches weights (±3%)  ' + counts.join('/'), dev.every(d => d < 3) && counts[6] === 0, JSON.stringify(dev)); }
+{ // the wheel is NOT luck: every spin pays exactly the same, whatever slice the animation stops on
+  const counts = new Array(6).fill(0), pays = new Set(); const N = 600;
+  for (let i = 0; i < N; i++) { const u = 'sp' + i; put('users/' + u, { points: 0 }); const [, r] = await call('/account/spin', { idToken: await mk({ sub: u }) }, { ip: fresh() }); counts[r.index]++; pays.add(r.pts); if (get('users/' + u).points !== 2) pays.add('bad'); }
+  ck('spin: every one of ' + N + ' spins paid exactly 2 points (no luck)  slices ' + counts.join('/'), pays.size === 1 && pays.has(2), JSON.stringify([...pays]));
+  ck('spin: the animation slice is spread over all 6 slices', counts.every(c => c > N / 6 * 0.5), counts.join('/')); }
+{ // owner-set amounts (settings/economics) are what the daily missions pay — clamped to their safe range
+  put('settings/economics', { checkinPts: 2, weekBonusPts: 5, wheelPts: 3 });
+  put('users/fx1', { points: 0, streak: 0, lastLogin: '2020-01-01' }); put('users/fx2', { points: 0, streak: 6, lastLogin: dzToday(-1) }); put('users/fx3', { points: 0 });
+  let r1 = await call('/account/streak', { idToken: await tok('fx1') }), r2 = await call('/account/streak', { idToken: await tok('fx2') }), r3 = await call('/account/spin', { idToken: await tok('fx3') });
+  ck('missions: the owner\'s amounts apply — check-in 2, week-7 day 2+5, wheel 3', r1[1].bonus === 2 && r2[1].bonus === 7 && r2[1].week === true && r3[1].pts === 3 && get('users/fx3').points === 3, JSON.stringify([r1[1], r2[1], r3[1]]));
+  put('settings/economics', { checkinPts: 999, weekBonusPts: -4, wheelPts: 'abc' });
+  put('users/fx4', { points: 0, streak: 0, lastLogin: '2020-01-01' }); put('users/fx5', { points: 0 });
+  r1 = await call('/account/streak', { idToken: await tok('fx4') }); r3 = await call('/account/spin', { idToken: await tok('fx5') });
+  ck('missions: absurd settings are clamped (check-in ≤5, bonus ≥0, a non-number falls back to the default 2)', r1[1].bonus === 5 && r3[1].pts === 2, JSON.stringify([r1[1], r3[1]]));
+  put('settings/economics', { checkinPts: 0, weekBonusPts: 0, wheelPts: 0 });
+  put('users/fx6', { points: 7, streak: 0, lastLogin: '2020-01-01' }); put('users/fx7', { points: 7 });
+  r1 = await call('/account/streak', { idToken: await tok('fx6') }); r3 = await call('/account/spin', { idToken: await tok('fx7') });
+  ck('missions: set to 0 they pay nothing but still count the day / start the 24-hour wait', r1[1].ok && r1[1].bonus === 0 && get('users/fx6').points === 7 && get('users/fx6').streak === 1 && r3[1].ok && r3[1].pts === 0 && get('users/fx7').points === 7 && get('users/fx7').lastSpinAt > 0, JSON.stringify([r1[1], r3[1], get('users/fx7')]));
+  const [, rw] = await call('/account/rewards', { idToken: await tok('fx6') });
+  ck('missions: /account/rewards tells the storefront the fixed amounts', rw.checkinPts === 0 && rw.weekBonusPts === 0 && rw.wheelPts === 0, JSON.stringify([rw.checkinPts, rw.weekBonusPts, rw.wheelPts]));
+  fs.docs.delete('settings/economics'); }
 
 /* ───────── profit-funded rewards ───────── */
 const ECON = (await import('../econ.js')).default;

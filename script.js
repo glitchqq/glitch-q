@@ -71,7 +71,7 @@ async function wkCall(path,payload,opt){
     return{status:r.status,ok:r.ok,data};
   }catch(e){return{status:0,ok:false,data:{}};}
 }
-function algiersDay(){try{return new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}catch(e){return new Date().toISOString().slice(0,10);}}
+function algiersDay(off){const d=new Date(Date.now()+(off||0)*86400000);try{return new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);}catch(e){return d.toISOString().slice(0,10);}}
 const WA_N="213658996502";
 const EMAIL_ADDR="glitchq1q@gmail.com";
 const ADMIN_EMAIL="kadirom7k777@gmail.com";
@@ -590,15 +590,12 @@ const FAQ_DATA=[
 ];
 /* Reward catalogue and balances come from the Worker (/account/rewards): profit-funded, see worker.js */
 let RW=null,RW_T=0;
-const SPIN_SEGMENTS=[
-  {pts:1,label:'نقطة',labelEn:'1 Point',color:'#1B2A5C',prob:35},
-  {pts:2,label:'نقطتان',labelEn:'2 Points',color:'#141E30',prob:30},
-  {pts:3,label:'3 نقاط',labelEn:'3 Points',color:'#2146B5',prob:20},
-  {pts:5,label:'5 نقاط',labelEn:'5 Points',color:'#4A3410',prob:10},
-  {pts:8,label:'8 نقاط',labelEn:'8 Points',color:'#141E30',prob:4},
-  {pts:15,label:'15 نقطة',labelEn:'15 Points',color:'#5C1F2A',prob:1},
-  {pts:0,label:'حاول غداً',labelEn:'Try Tomorrow',color:'#161A22',prob:0},
-];
+/* The daily wheel pays ONE fixed amount (the owner's setting, sent by the Worker as RW.wheelPts) — every slice is the same; the server only picks where the animation stops. */
+const SPIN_SEGMENTS=['#1B2A5C','#141E30','#2146B5','#4A3410','#141E30','#5C1F2A'].map(color=>({color}));
+const DEF_FREE={checkinPts:1,weekBonusPts:3,wheelPts:2};            // shown until the Worker answers (same as the Worker's defaults)
+const freeAmt=k=>(typeof RW!=='undefined'&&RW&&Number.isFinite(RW[k])?RW[k]:DEF_FREE[k]);
+const ptsAr=n=>n===1?'نقطة':n===2?'نقطتان':n>=3&&n<=10?n+' نقاط':n+' نقطة';
+const ptsEn=n=>n+(n===1?' point':' points');
 const SUPPORT_FLOWS={
   start:{msg:'مرحباً! أنا بوت الدعم الفني لـ Glitch Q\nكيف يمكنني مساعدتك اليوم؟',msgEn:"Hello! I'm the Glitch Q support bot\nHow can I help you today?",opts:['لم أستلم كودي','كودي خاطئ','مشكلة في الدفع','سؤال عن الريجن','مشكلة في الحساب','أخرى'],optsEn:['Did not receive my code','Wrong code','Payment issue','Region question','Account issue','Other']},
   'لم أستلم كودي':{msg:'عذراً! الكود يصل عادةً خلال 5-60 دقيقة.\nهل مرّت أكثر من ساعة على تأكيد الدفع؟',msgEn:'Sorry! The code usually arrives within 5-60 minutes.\nHas more than an hour passed since payment confirmation?',opts:['نعم مرّت أكثر من ساعة','لا سأنتظر قليلاً','كيف أعرف حالة طلبي؟'],optsEn:['Yes, more than an hour','No, I will wait','How do I check my order?']},
@@ -1648,8 +1645,13 @@ function renderBadges(){
 }
 
 function renderStreak(){
-  const row=$('streakRow');if(!row)return;const streak=S.udata?.streak||0;row.innerHTML='';
-  [1,2,3,4,5,6,7].forEach((d,i)=>{const el=document.createElement('div');el.className=`sday${i<streak?' done':''}${i===streak?' today':''}`;el.innerHTML=`<i class="fa-solid ${i<streak?'fa-check':i===streak?'fa-circle-dot':'fa-circle'}"></i><span>${d}</span>`;row.appendChild(el);});
+  const row=$('streakRow');if(!row)return;row.innerHTML='';
+  /* the week repeats: `pos` = days of the CURRENT 7-day cycle already collected; a broken streak starts again from 0 */
+  const st=Number(S.udata?.streak)||0,last=String(S.udata?.lastLogin||''),today=last===algiersDay(),alive=today||last===algiersDay(-1);
+  const pos=!alive?0:today?(st%7===0&&st>0?7:st%7):st%7,nextIdx=today?-1:pos;   /* day 7 collected today → all 7 lit; tomorrow a new week starts at day 1 */
+  const ci=freeAmt('checkinPts'),wk=freeAmt('weekBonusPts');
+  [1,2,3,4,5,6,7].forEach((d,i)=>{const done=i<pos,el=document.createElement('div');el.className=`sday${done?' done':''}${i===nextIdx?' today':''}`;
+    el.innerHTML=`<i class="fa-solid ${done?'fa-check':i===nextIdx?'fa-circle-dot':'fa-circle'}"></i><span>${d}</span><small>+${ci+(d===7?wk:0)}</small>`;row.appendChild(el);});
 }
 
 async function fetchLeaderboard(){
@@ -1671,11 +1673,15 @@ async function renderLeaderboard(){return paintLeaderboard('lbList',false);}
 function renderMissions(containerId){
   const wrap=$(containerId);if(!wrap)return;wrap.innerHTML='';
   const en=S.lang==='en',cap=(typeof RW!=='undefined'&&RW&&RW.refMaxPts>0)?RW.refMaxPts:0;
+  const ci=freeAmt('checkinPts'),wk=freeAmt('weekBonusPts'),wh=freeAmt('wheelPts');
   /* every mission says exactly what it pays: `chip` is the short badge, `ptsTxt` the sentence under the name */
   const missions=[
     {id:'login',icon:'fa-calendar-check',color:'var(--cyan)',name:'تسجيل دخول يومي',nameEn:'Daily Login',
-      chip:'+1 – 3',ptsTxt:en?'1 to 3 points every day · the streak raises it':'من 1 إلى 3 نقاط كل يوم · وتزيد مع الأيام المتتالية',
+      chip:'+'+ci,ptsTxt:en?`${ptsEn(ci)} every day`+(wk?` · +${wk} bonus on every 7th day in a row`:''):`${ptsAr(ci)} كل يوم`+(wk?` · +${wk} إضافية في اليوم السابع المتتالي`:''),
       check:()=>S.udata?.lastLogin===algiersDay(),prog:()=>({done:S.udata?.lastLogin===algiersDay()?1:0,total:1})},
+    {id:'wheel',icon:'fa-dharmachakra',color:'var(--gold)',name:'العجلة اليومية',nameEn:'Daily Wheel',
+      chip:'+'+wh,ptsTxt:en?`${ptsEn(wh)}, fixed, once every 24 hours`:`جائزة ثابتة: ${ptsAr(wh)} · مرة كل 24 ساعة`,
+      check:()=>Date.now()-(Number(S.udata?.lastSpinAt)||0)<86400000,prog:()=>({done:Date.now()-(Number(S.udata?.lastSpinAt)||0)<86400000?1:0,total:1})},
     {id:'buy',icon:'fa-cart-shopping',color:'var(--violet)',name:'إجراء عملية شراء',nameEn:'Make a Purchase',
       chip:en?'Every order':'كل طلب',ptsTxt:en?'Points from our profit on every delivered order · bigger orders earn more':'نقاط من أرباحنا على كل طلب يُسلَّم · كلما كبر الطلب زادت النقاط',
       check:()=>(S.udata?.orders||0)>0,prog:()=>({done:Math.min(S.udata?.orders||0,1),total:1})},
@@ -1783,8 +1789,8 @@ function drawWheel(canvas,rotation){
     ctx.strokeStyle='rgba(255,255,255,.14)';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,r,startA,endA);ctx.closePath();ctx.stroke();
     ctx.save();ctx.translate(cx,cy);ctx.rotate(midA);ctx.fillStyle='#F4F6FB';
     ctx.font=`900 ${Math.max(12,Math.floor(canvas.width/23))}px 'IBM Plex Sans Arabic',sans-serif`;ctx.textAlign='right';ctx.textBaseline='middle';
-    const label=S.lang==='en'?(seg.labelEn||seg.label):seg.label;
-    ctx.fillText(label,r*.82,0);if(seg.pts>0){ctx.font=`${Math.max(10,Math.floor(canvas.width/30))}px Arial`;ctx.fillStyle='#F4B63E';ctx.fillText('★',r*.82+16,-1);}
+    const wp=freeAmt('wheelPts'),label=wp>0?'+'+wp:'—';
+    ctx.fillText(label,r*.82,0);if(wp>0){ctx.font=`${Math.max(10,Math.floor(canvas.width/30))}px Arial`;ctx.fillStyle='#F4B63E';ctx.fillText('★',r*.82+16,-1);}
     ctx.restore();
   });
   const ringGrad=ctx.createLinearGradient(0,0,canvas.width,canvas.height);ringGrad.addColorStop(0,'#F5223F');ringGrad.addColorStop(.5,'#35E0F2');ringGrad.addColorStop(1,'#F5223F');
@@ -1827,11 +1833,13 @@ window.doSpin=async function(){
 
 async function onSpinDone(prize,srv){
   S.spinning=false;LS.setItem('gq_lastSpin',Date.now().toString());
-  /* the server decides the prize: if its table ever differs from this wheel (old Worker, new site), show what it really paid */
-  if(srv&&Number.isFinite(srv.pts)&&srv.pts!==prize.pts){prize={pts:srv.pts,label:srv.pts>0?(srv.pts+' نقاط'):'حاول غداً',labelEn:srv.pts>0?(srv.pts+' Points'):'Try Tomorrow'};}
+  /* the prize is the fixed amount the server paid (an old Worker may still answer with its own number — we show what was really paid) */
+  const wpts=srv&&Number.isFinite(srv.pts)?srv.pts:freeAmt('wheelPts');
+  prize={pts:wpts,label:wpts>0?ptsAr(wpts):'حاول غداً',labelEn:wpts>0?ptsEn(wpts):'Try Tomorrow'};
   const label=S.lang==='en'?(prize.labelEn||prize.label):prize.label;
   const prizeEl=$('spinPrize');if(prizeEl)prizeEl.textContent=`🎉 ${S.lang==='en'?'You won':'ربحت'} ${label}!`;
   if(srv&&Number.isFinite(srv.points)){S.udata.points=srv.points;S.udata.spins=srv.spins;}
+  S.udata.lastSpinAt=Date.now();try{renderMissions('missionsWrap');renderMissions('missionsWrapRw');}catch(e){}
   if(prize.pts>0){updProfUI();checkAchievements();checkMilestones();toast(`+${prize.pts} ${t('t_pts')} ⚡`,'tok');fireConfetti(30);}
   else toast(S.lang==='en'?'Better luck tomorrow! 🍀':'حظاً أوفر غداً! 🍀','twarn');
   initSpinTimer();const btn=$('spinBtn');if(btn){btn.disabled=false;btn.style.opacity='1';}
@@ -1844,7 +1852,7 @@ window.claimStreak=async()=>{
   const r=await wkCall('/account/streak',{});
   if(r.data&&r.data.ok){
     S.udata.streak=r.data.streak;S.udata.lastLogin=r.data.lastLogin;S.udata.points=r.data.points;
-    toast(`${t('t_streak_reward')} +${r.data.bonus} ${t('t_pts')} 🔥`,'tok');if(navigator.vibrate)navigator.vibrate([10,30,10,50]);fireConfetti(20);renderRewardsPage();checkAchievements();
+    toast(`${t('t_streak_reward')} +${r.data.bonus} ${t('t_pts')} 🔥${r.data.week?(S.lang==='en'?' · 7-day bonus!':' · مكافأة الأسبوع!'):''}`,'tok');if(navigator.vibrate)navigator.vibrate([10,30,10,50]);fireConfetti(20);renderRewardsPage();checkAchievements();
     const btn=$('claimBtn');if(btn){btn.disabled=true;btn.style.opacity='.5';}
   }else if(r.data&&r.data.reason==='paused'){S.pointsOff=true;toast(t('t_pts_paused'),'twarn');}
   else if(r.data&&r.data.reason==='done'){S.udata.lastLogin=algiersDay();toast(t('t_streak_done'),'twarn');renderRewardsPage();}
@@ -1866,8 +1874,10 @@ async function loadRewards(force){
   const r=await wkCall('/account/rewards',{});
   const d=r.data;
   if(d&&d.ok&&d.paused===true)S.pointsOff=true;
-  if(d&&d.ok&&Array.isArray(d.rewards)&&Number.isFinite(d.points)&&Number.isFinite(d.redeemablePts)){RW={points:d.points,redeemablePts:d.redeemablePts,lockedPts:Math.max(0,d.points-d.redeemablePts),ptDZD:d.ptDZD||10,refMaxPts:Number(d.refMaxPts)||0,refMinOrderDZD:Number(d.refMinOrderDZD)||0,rewards:d.rewards.filter(x=>x&&typeof x.id==='string'&&Number.isFinite(x.pts)&&x.pts>0),tier:d.tier&&typeof d.tier.id==='string'?d.tier:null,nextTier:d.nextTier&&typeof d.nextTier.id==='string'?d.nextTier:null,next:d.next&&typeof d.next.id==='string'?d.next:null,expiresAt:Number(d.expiresAt)||0,boost:d.boost&&Number(d.boost.until)>Date.now()?d.boost:null,mkt:d.mkt===true};RW_T=Date.now();S.udata.points=d.points;}
-  renderLevelBadge();renderMilestones();initReferral();renderMissions('missionsWrap');renderMissions('missionsWrapRw');
+  if(d&&d.ok&&Array.isArray(d.rewards)&&Number.isFinite(d.points)&&Number.isFinite(d.redeemablePts)){RW={points:d.points,redeemablePts:d.redeemablePts,lockedPts:Math.max(0,d.points-d.redeemablePts),ptDZD:d.ptDZD||10,refMaxPts:Number(d.refMaxPts)||0,refMinOrderDZD:Number(d.refMinOrderDZD)||0,rewards:d.rewards.filter(x=>x&&typeof x.id==='string'&&Number.isFinite(x.pts)&&x.pts>0),tier:d.tier&&typeof d.tier.id==='string'?d.tier:null,nextTier:d.nextTier&&typeof d.nextTier.id==='string'?d.nextTier:null,next:d.next&&typeof d.next.id==='string'?d.next:null,expiresAt:Number(d.expiresAt)||0,boost:d.boost&&Number(d.boost.until)>Date.now()?d.boost:null,mkt:d.mkt===true,
+    /* the daily missions' fixed amounts; an old Worker that does not send them leaves the defaults in place */
+    checkinPts:Number.isFinite(d.checkinPts)?Math.max(0,Math.min(5,d.checkinPts)):DEF_FREE.checkinPts,weekBonusPts:Number.isFinite(d.weekBonusPts)?Math.max(0,Math.min(20,d.weekBonusPts)):DEF_FREE.weekBonusPts,wheelPts:Number.isFinite(d.wheelPts)?Math.max(0,Math.min(10,d.wheelPts)):DEF_FREE.wheelPts};RW_T=Date.now();S.udata.points=d.points;}
+  renderLevelBadge();renderMilestones();initReferral();renderMissions('missionsWrap');renderMissions('missionsWrapRw');renderStreak();
 }
 function renderMilestones(){
   const container=$('milestonesGrid');if(!container)return;

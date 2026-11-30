@@ -246,5 +246,24 @@ ck('liability: exposure counts only redeemable points (min of points and pool), 
   ck('simulation: free points alone bought nothing — customers without any delivered purchase redeemed 0', users.every(u => (perUserProfit[u.id] > 0 || perUserCost[u.id] === 0) || users.some(x => x.ref === u.id)));
 }
 
+/* ───────── daily missions: fixed amounts ───────── */
+{
+  const d = E.normEcon({});
+  ck('missions: defaults are check-in 1, week-7 bonus 3, wheel 2', d.checkinPts === 1 && d.weekBonusPts === 3 && d.wheelPts === 2, JSON.stringify([d.checkinPts, d.weekBonusPts, d.wheelPts]));
+  const c = E.normEcon({ checkinPts: 99, weekBonusPts: -5, wheelPts: 'x' });
+  ck('missions: clamped into 0–5 / 0–20 / 0–10, a non-number → default', c.checkinPts === 5 && c.weekBonusPts === 0 && c.wheelPts === 2, JSON.stringify(c));
+  const f = E.freePts(d);
+  ck('free-points budget: 3/day, 24/week, 102/month at the defaults (30 check-ins + 4 week bonuses + 30 spins)', f.perDay === 3 && f.perWeek === 24 && f.perMonth === 102 && f.valueMonthDZD === 1020, JSON.stringify(f));
+  ck('free-points budget: the cheapest reward (160 pts) takes 48 days of free points alone', f.cheapest === 160 && f.daysToCheapest === 48, JSON.stringify(f));
+  const rich = E.normEcon({ checkinPts: 5, weekBonusPts: 20, wheelPts: 10 });
+  ck('free-points budget: a generous setting is flagged by the audit (reaches the cheapest reward in under 45 days)', E.audit(rich, [], RATES).some(x => x.level === 'warn' && /النقاط المجانية/.test(x.msg)), JSON.stringify(E.freePts(rich)));
+  ck('free-points budget: the defaults raise no warning', !E.audit(d, [], RATES).some(x => /النقاط المجانية/.test(x.msg)));
+  const z = E.freePts(E.normEcon({ checkinPts: 0, weekBonusPts: 0, wheelPts: 0 }));
+  ck('free-points budget: all zero → nothing, no division by zero', z.perMonth === 0 && z.daysToCheapest === 0, JSON.stringify(z));
+  // the Worker's copy of normEcon must agree with econ.js on the new fields
+  const w = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+  ck('Worker defaults carry the same three mission amounts as econ.js', /checkinPts: 1, weekBonusPts: 3, wheelPts: 2/.test(w));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
