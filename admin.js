@@ -411,7 +411,7 @@ async function confirmDelivery(){
   const rc=readCodes('cm');if(!rc)return;const{codes,vals,note}=rc;
   const{orderId,product,contact}=currentOrderForDelivery||{};if(!orderId)return;
   try{
-    const notif={title:`طلبك جاهز — ${product} 🧾 فاتورتك متوفرة في حسابك`,code:codesNotice(codes,note,vals),date:new Date().toLocaleDateString('ar'),until:codeUntil(),read:false};
+    const notif={title:`طلبك جاهز — ${product} 🧾 فاتورتك متوفرة في حسابك`,code:codesNotice(codes,note,vals),date:new Date().toLocaleDateString('ar'),until:codeUntil(),read:false,inv:orderId};
     await completeOrder(orderId,notif);
     allOrders=allOrders.map(o=>o.id===orderId?{...o,status:'done'}:o);renderOrders();
     const m=await adminSendCode({orderId,codes,note,product});
@@ -1176,10 +1176,16 @@ async function deleteReview(id){if(!confirm('حذف؟'))return;try{await db.coll
 async function loadNewsletter(){
   const el=document.getElementById('nlList');el.innerHTML=loading();
   try{
-    const snap=await db.collection('newsletter').orderBy('date','desc').get();
-    window.nlCount=snap.size;document.getElementById('nlStats').innerHTML=`<span class="badge badge-info">${esc(snap.size)} مشترك</span>`;
+    /* no orderBy: a row without a "date" field (an old one) would silently disappear from an ordered query */
+    const snap=await db.collection('newsletter').get();
+    const by=new Map();let dup=0;
+    snap.docs.forEach(d=>{const e=String(d.data().email||'').trim().toLowerCase();if(!e)return;const k=canonEmail(e);if(by.has(k)){dup++;return;}by.set(k,{email:e,date:String(d.data().date||'')});});
+    const rows=[...by.values()].sort((a,b)=>b.date.localeCompare(a.date));
+    window.nlCount=rows.length;
+    document.getElementById('nlStats').innerHTML=`<span class="badge badge-info">${esc(rows.length)} مشترك</span>`+(dup?` <span class="badge badge-warn">${esc(dup)} تكرار</span> <button id="nlCleanBtn" onclick="nlClean()" class="btn btn-o btn-sm" style="margin-inline-start:6px"><i class="fa-solid fa-broom"></i> تنظيف التكرار</button>`:'');
     el.innerHTML='';
-    snap.docs.forEach((d,i)=>{const div=document.createElement('div');div.style.cssText='display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:rgba(124,156,255,.04);border-radius:8px;margin-bottom:5px;font-size:12px';div.innerHTML=`<span>${esc(i+1)}. ${san(d.data().email||'')}</span><button onclick="copyText('${jsq(d.data().email||'')}')" class="btn btn-o btn-sm" style="padding:4px 8px"><i class="fa-solid fa-copy"></i></button>`;el.appendChild(div);});
+    rows.forEach((r,i)=>{const div=document.createElement('div');div.style.cssText='display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:rgba(124,156,255,.04);border-radius:8px;margin-bottom:5px;font-size:12px';div.innerHTML=`<span>${esc(i+1)}. ${san(r.email)}</span><button onclick="copyText('${jsq(r.email)}')" class="btn btn-o btn-sm" style="padding:4px 8px"><i class="fa-solid fa-copy"></i></button>`;el.appendChild(div);});
+    if(!rows.length)el.innerHTML=empty('لا يوجد مشتركون بعد');
   }catch(e){el.innerHTML=errState('خطأ');}
 }
 function exportNL(){const items=[];document.querySelectorAll('#nlList div span:first-child').forEach(s=>items.push(s.textContent.replace(/^\d+\. /,'')));const csv='email\n'+items.map(csvCell).join('\n');const blob=new Blob([csv],{type:'text/csv'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='newsletter.csv';a.click();URL.revokeObjectURL(url);aToast('تم التصدير','ok');}

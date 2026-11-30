@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0A0C10">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src https://glitchq-proxy.kadirom7k777.workers.dev; base-uri 'none'; form-action 'none'">
+<title>فاتورة طلبك — Glitch Q</title>
+<link rel="icon" type="image/svg+xml" href="assets/logo/favicon.svg?v=7">
+<style>
+@font-face{font-family:'Kookies';src:url(assets/fonts/kookies/Kookies-SemiBold.woff) format('woff');font-weight:600;unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F,U+060C,U+061B,U+061F;font-display:swap}
+@font-face{font-family:'Kookies';src:url(assets/fonts/ChakraPetch-SemiBold.woff) format('woff');font-weight:600;unicode-range:U+0020-007E,U+00A0-00FF,U+2010-2027,U+20AC,U+2190-2193;font-display:swap}
+@font-face{font-family:'Kookies';src:url(assets/fonts/kookies/Kookies-Bold.woff) format('woff');font-weight:700;unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F,U+060C,U+061B,U+061F;font-display:swap}
+@font-face{font-family:'Kookies';src:url(assets/fonts/ChakraPetch-Bold.woff) format('woff');font-weight:700;unicode-range:U+0020-007E,U+00A0-00FF,U+2010-2027,U+20AC,U+2190-2193;font-display:swap}
+@font-face{font-family:'Chakra Petch';src:url(assets/fonts/ChakraPetch-SemiBold.woff) format('woff');font-weight:600;font-display:swap}
+@font-face{font-family:'IBM Plex Sans Arabic';src:url(assets/fonts/IBMPlexSansArabic-Regular.woff) format('woff');font-weight:400;font-display:swap}
+@font-face{font-family:'IBM Plex Sans Arabic';src:url(assets/fonts/IBMPlexSansArabic-Bold.woff) format('woff');font-weight:700;font-display:swap}
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#050507;--card:#0F0F14;--line:#24242E;--text:#F4F4F7;--dim:#9A9AA8;--btn:#D4062A;--btn-h:#FF1F3D;--red:#FF5C6C;--mint:#28C88A}
+html{-webkit-text-size-adjust:100%;color-scheme:dark}
+body{background:var(--bg);color:var(--text);font-family:'IBM Plex Sans Arabic',-apple-system,'Segoe UI',Tahoma,sans-serif;min-height:100vh;min-height:100dvh;padding:20px 16px 40px;
+  background-image:radial-gradient(ellipse 80% 50% at 50% 0%,rgba(245,34,63,.20),transparent 70%),radial-gradient(ellipse 60% 40% at 50% 110%,rgba(245,34,63,.10),transparent 70%)}
+.wrap{width:min(560px,100%);margin:0 auto}
+.brand{display:block;text-align:center;font-family:'Kookies','Chakra Petch',sans-serif;font-weight:700;font-size:22px;letter-spacing:.16em;color:#fff;text-decoration:none;margin:6px 0 18px}
+.brand b{color:var(--btn-h)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;box-shadow:0 18px 48px rgba(0,0,0,.45)}
+h1{font-family:'Kookies','IBM Plex Sans Arabic',sans-serif;font-size:21px;margin-bottom:4px}
+.sub{color:var(--dim);font-size:13px;line-height:1.7;margin-bottom:14px}
+.paper{background:#fff;border-radius:10px;overflow:hidden;min-height:120px;display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+.paper img{display:block;width:100%;height:auto}
+.busy{color:#555;font-size:14px;padding:40px 10px;text-align:center}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.btn{flex:1 1 150px;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:12px;padding:13px 14px;font:inherit;font-weight:700;font-size:15px;color:#fff;background:var(--btn);cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--btn-h)}.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}.btn.ghost:hover{border-color:#fff3}
+.msg{min-height:20px;margin-top:12px;font-size:13px;line-height:1.7;color:var(--dim)}.msg.ok{color:var(--mint)}.msg.bad{color:var(--red)}
+.note{margin-top:16px;color:var(--dim);font-size:12px;line-height:1.8;text-align:center}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="brand" href="./">GLITCH <b>Q</b></a>
+  <div class="card">
+    <h1 id="ttl">فاتورة طلبك</h1>
+    <p class="sub" id="sub">Your invoice — Glitch Q</p>
+    <div class="paper"><div class="busy" id="busy">جارٍ تحضير الفاتورة…</div><img id="img" class="hide" alt="Invoice"></div>
+    <div class="row">
+      <button class="btn" id="pdf" type="button" disabled>⬇ تحميل PDF</button>
+      <button class="btn ghost" id="png" type="button" disabled>⬇ تحميل صورة PNG</button>
+    </div>
+    <div class="msg" id="msg" role="status"></div>
+  </div>
+  <p class="note">الفاتورة لا تتضمن أكواد البطاقات حفاظاً على أمانها.<br><span dir="ltr" style="unicode-bidi:isolate">The invoice never shows your gift codes.</span><br><a href="./" style="color:#fff">العودة إلى المتجر</a> · <a href="./" dir="ltr" style="color:#fff">Back to the store</a></p>
+</div>
+<script src="namefilter.js"></script>
+<script src="invoice.js"></script>
+<script src="invoice-view.js"></script>
+</body>
+</html>

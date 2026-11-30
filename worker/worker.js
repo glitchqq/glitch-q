@@ -106,6 +106,8 @@ export default {
         '/admin/diag':             () => handleAdminDiag(request, env, cors),
         '/admin/retention':        () => handleAdminRetention(request, env, cors),
         '/account/invoice-email':  () => handleInvoiceEmail(request, env, cors),
+        '/invoice/data':           () => handleInvoiceData(request, env, cors),
+        '/admin/invoice-mail':     () => handleAdminInvoiceMail(request, env, cors),
         '/account/claim-email':    () => handleClaimEmail(request, env, cors),
         '/account/check-email':    () => handleCheckEmail(request, env, cors),
       };
@@ -886,8 +888,62 @@ function buildInvoiceData(oid, o, u, cat, accountEmail) {
     delivery: email ? `Email · ${invMaskEmail(contact)}` : (o.paymentMethod === 'hand' ? 'Hand delivery · Tlemcen' : `Phone · ${maskPhone(contact)}`),
   };
 }
+/* A signed link to the customer's invoice page (invoice-view.html): no sign-in needed, because the link itself is the key — it is only ever put in
+   the mail that goes to the customer and in his own account. token = HMAC(order id) keyed from the Worker's own secret: it cannot be guessed, and it opens
+   THAT order only. The page asks /invoice/data, which re-checks the token and shows the invoice (never the gift codes). */
+async function invToken(env, oid) {
+  const sec = unsubSecret(env);
+  return sec ? (await hmacHex(sec, 'inv|' + oid)).slice(0, 32) : '';
+}
+async function invLinks(env, oid) {
+  const t = await invToken(env, oid);
+  if (!t || !RE_ID.test(String(oid))) return null;
+  const base = `${SITE_URL}invoice-view.html?o=${oid}&t=${t}`;
+  return { view: base, pdf: base + '&dl=pdf', png: base + '&dl=png' };
+}
+async function handleInvoiceData(request, env, cors) {
+  if (request.method !== 'GET' && request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
+  if (hit('invd:' + clientIp(request), 40, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+  const q = new URL(request.url).searchParams;
+  const oid = String(q.get('o') || ''), tok = String(q.get('t') || '');
+  if (!RE_ID.test(oid) || !/^[0-9a-f]{32}$/.test(tok)) return json({ error: 'Not found' }, 404, cors);
+  if (!sameStr(tok, await invToken(env, oid))) return json({ error: 'Not found' }, 404, cors);
+  const o = await fsGet(env, `orders/${oid}`);
+  if (!o.exists || o.data.status !== 'done') return json({ error: 'Not found' }, 404, cors);
+  const [u, cat] = await Promise.all([RE_UID.test(String(o.data.userId || '')) && o.data.userId !== 'guest' ? fsGet(env, `users/${o.data.userId}`) : { exists: false }, loadCatalog(env)]);
+  const inv = buildInvoiceData(oid, o.data, u.exists ? u.data : {}, cat, '');
+  inv.email = invMaskEmail(String(o.data.accountEmail || (u.exists && u.data.email) || ''));   // the page shows a masked address even to the holder of the link
+  return json({ ok: true, inv }, 200, cors);
+}
+/* The owner's "complete order" sends this for orders whose code is NOT delivered by e-mail (those get the invoice inside the code mail). */
+async function handleAdminInvoiceMail(request, env, cors) {
+  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
+  const body = await readJson(request, 2048);
+  if (!body) return json({ error: 'Invalid data' }, 400, cors);
+  const a = await who(body.idToken, env, cors, false);
+  if (a.err) return a.err;
+  if (!isAdminClaims(a.claims, env)) return json({ error: 'Forbidden' }, 403, cors);
+  if (hit('invmail', 80, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+  const oid = String(body.orderId || '');
+  if (!RE_ID.test(oid)) return json({ error: 'Invalid order' }, 400, cors);
+  const o = await fsGet(env, `orders/${oid}`);
+  if (!o.exists) return json({ error: 'Order not found' }, 404, cors);
+  if (o.data.status !== 'done') return json({ error: 'The invoice is available after the order is delivered' }, 409, cors);
+  const uid = RE_UID.test(String(o.data.userId || '')) && o.data.userId !== 'guest' ? o.data.userId : '';
+  const u = uid ? await fsGet(env, `users/${uid}`) : { exists: false };
+  const okMail = v => RE_EMAIL.test(String(v || '').trim().toLowerCase()) ? String(v).trim().toLowerCase() : '';
+  const to = okMail(o.data.accountEmail) || okMail(u.exists && u.data.email);
+  if (!to) return json({ error: 'No email address for this customer' }, 422, cors);
+  if (await dHit(env, `invm_${oid}`, 3, 604800)) return json({ ok: true, skipped: 'already sent' }, 200, cors);          // one automatic invoice per order (a few retries are allowed, then it stops)
+  if (await dHit(env, `invall_${dzDay()}`, INVOICE_MAILS_PER_DAY, 129600)) return json({ error: 'Daily e-mail limit reached', code: 'quota' }, 503, cors);
+  const [links, cat] = await Promise.all([invLinks(env, oid), loadCatalog(env)]);
+  const inv = buildInvoiceData(oid, o.data, u.exists ? u.data : {}, cat, to);
+  const r = await sendBrevo(env, { kind: 'invoice', to, subject: 'فاتورة طلبك جاهزة | Glitch Q', html: buildInvoiceEmail(inv, links, true), text: buildInvoiceText(inv, links) });
+  if (!r.ok) return json({ error: 'Could not send the e-mail' }, 502, cors);
+  return json({ ok: true, to: maskEmail(to) }, 200, cors);
+}
 const dzd = (n) => `${Number(n).toLocaleString('en-US')} دج`;
-function buildInvoiceEmail(inv) {
+function buildInvoiceEmail(inv, links, auto) {
   const t = MAIL_TONE.crimson;
   const cell = (s, extra = '') => `<td dir="auto" valign="top" style="padding:10px 8px;border-bottom:1px solid ${MC.line};font-family:${MAIL_FONT};font-size:13px;line-height:1.6;color:${MC.h};${extra}">${s}</td>`;
   const head = (s, extra = '') => `<td dir="auto" style="padding:10px 8px;background-color:#7A0A1E;font-family:${MAIL_FONT};font-size:12px;font-weight:700;color:#FFFFFF;${extra}">${s}</td>`;
@@ -898,19 +954,20 @@ function buildInvoiceEmail(inv) {
     ${inv.discount > 0 ? sum(`خصم${inv.coupon ? ` (${escHtml(inv.coupon)})` : ''}`, '− ' + dzd(inv.discount), false) : ''}${sum('الإجمالي / Total', dzd(inv.total), true)}</table>`;
   const body = [
     mH1('فاتورة طلبك'),
-    mP('هذه نسخة من فاتورة طلبك المُسلَّم. لن تجد فيها أكواد البطاقات (حفاظاً على أمانها).'),
+    mP(auto ? 'تم تسليم طلبك بنجاح، وهذه فاتورته. تجدها أيضاً في حسابك على الموقع. لن تجد فيها أكواد البطاقات (حفاظاً على أمانها).' : 'هذه نسخة من فاتورة طلبك المُسلَّم. لن تجد فيها أكواد البطاقات (حفاظاً على أمانها).'),
+    ...(links ? [mInvoiceButtons(links), mGap(14)] : []),
     mFacts([['رقم الطلب', `<span dir="ltr" style="font-family:${MAIL_MONO};">${escHtml(inv.id)}</span>`], ['التاريخ', escHtml(inv.date)], ['الزبون', escHtml(inv.customer)], ['الإيميل', `<span dir="ltr">${escHtml(inv.email)}</span>`]]),
     mGap(16), table, mGap(16),
     mFacts([['طريقة الدفع', escHtml(inv.pay)], ['حالة الدفع', escHtml(inv.status)], ['التسليم', escHtml(inv.delivery)]]),
-    mGap(18), mButton(escHtml(SITE_URL), 'فتح المتجر', t), mGap(18),
+    mGap(18), links ? mInvoiceButtons(links) : mButton(escHtml(SITE_URL), 'فتح المتجر', t), mGap(18),
   ].join('\n');
-  return mailShell({ tone: 'crimson', label: 'فاتورة', title: `فاتورة طلبك — Glitch Q`, preheader: `الإجمالي ${dzd(inv.total)} — الطلب ${inv.id}`, body, note: 'أُرسلت هذه الفاتورة بناءً على طلب صاحب الحساب في Glitch Q. للدعم: glitchq1q@gmail.com' });
+  return mailShell({ tone: 'crimson', label: 'فاتورة', title: `فاتورة طلبك — Glitch Q`, preheader: `الإجمالي ${dzd(inv.total)} — الطلب ${inv.id}`, body, note: auto ? 'أُرسلت هذه الفاتورة تلقائياً بعد تسليم طلبك في Glitch Q. للدعم: glitchq1q@gmail.com' : 'أُرسلت هذه الفاتورة بناءً على طلب صاحب الحساب في Glitch Q. للدعم: glitchq1q@gmail.com' });
 }
-function buildInvoiceText(inv) {
+function buildInvoiceText(inv, links) {
   return [`فاتورة طلبك — Glitch Q`, `رقم الطلب: ${inv.id}`, `التاريخ: ${inv.date}`, `الزبون: ${inv.customer}`, '',
     ...inv.lines.map(l => `${l.name} (${l.region}) × ${l.qty} = ${dzd(l.total)}`),
     inv.discount > 0 ? `خصم${inv.coupon ? ' ' + inv.coupon : ''}: −${dzd(inv.discount)}` : '', `الإجمالي: ${dzd(inv.total)}`, '',
-    `الدفع: ${inv.pay} — ${inv.status}`, `التسليم: ${inv.delivery}`, '', 'للدعم: glitchq1q@gmail.com', '(أكواد البطاقات غير مطبوعة في الفاتورة حفاظاً على أمانها)'].filter(x => x !== '').join('\n');
+    `الدفع: ${inv.pay} — ${inv.status}`, `التسليم: ${inv.delivery}`, '', ...(links ? [`عرض الفاتورة: ${links.view}`, `تحميل PDF: ${links.pdf}`, ''] : []), 'للدعم: glitchq1q@gmail.com', '(أكواد البطاقات غير مطبوعة في الفاتورة حفاظاً على أمانها)'].filter(x => x !== '').join('\n');
 }
 async function handleInvoiceEmail(request, env, cors) {
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
@@ -940,7 +997,8 @@ async function handleInvoiceEmail(request, env, cors) {
   if (await dHit(env, `invall_${day}`, INVOICE_MAILS_PER_DAY, 129600)) return json({ error: 'Daily e-mail limit reached, please download the invoice instead', code: 'quota' }, 503, cors);
   const [u, cat] = await Promise.all([fsGet(env, `users/${uid}`), loadCatalog(env)]);
   const inv = buildInvoiceData(oid, o.data, u.exists ? u.data : {}, cat, String(claims.email || '').toLowerCase());
-  const r = await sendBrevo(env, { kind: 'invoice', to, subject: `فاتورة طلبك | Glitch Q`, html: buildInvoiceEmail(inv), text: buildInvoiceText(inv) });
+  const links = await invLinks(env, oid);
+  const r = await sendBrevo(env, { kind: 'invoice', to, subject: `فاتورة طلبك | Glitch Q`, html: buildInvoiceEmail(inv, links), text: buildInvoiceText(inv, links) });
   if (!r.ok) return json({ error: 'Could not send the e-mail' }, 502, cors);
   return json({ ok: true }, 200, cors);
 }
@@ -2090,10 +2148,12 @@ async function handleAdminSendCode(request, env, cors) {
 
   let to = '';
   let until = '';
+  let invoice = null;
   if (orderId) {
     const o = await fsGet(env, `orders/${orderId}`);
     if (!o.exists) return json({ error: 'Order not found' }, 404, cors);
     const d = o.data;
+    if (RE_ID.test(orderId)) { const links = await invLinks(env, orderId); if (links) invoice = { links, total: Math.max(0, Math.floor(Number(d.totalDZD) || 0)) }; }
     until = String(d.codeValidUntil || '');   /* set when the order was delivered, so a re-send never extends the deadline */
     product = product || cleanText(d.product, 200);
     if (d.receiveMethod === 'email') to = okMail(d.receiveContact);
@@ -2114,8 +2174,8 @@ async function handleAdminSendCode(request, env, cors) {
     kind: 'code',
     to,
     subject: codes.length > 1 ? `طلبك جاهز — أكوادك (${codes.length}) | Glitch Q` : 'طلبك جاهز — الكود الخاص بك | Glitch Q',
-    html: buildCodeEmail({ product, code, codes, note, orderId, validity: codeValidity(until) }),
-    text: buildCodeText({ product, code, codes, note, orderId, validity: codeValidity(until) }),
+    html: buildCodeEmail({ product, code, codes, note, orderId, validity: codeValidity(until), invoice }),
+    text: buildCodeText({ product, code, codes, note, orderId, validity: codeValidity(until), invoice }),
   });
   if (!sent.ok) return json({ error: sent.why }, 502, cors);
   return json({ ok: true, to: maskEmail(to), count: codes.length }, 200, cors);
@@ -3103,6 +3163,19 @@ function mButton(href, label, t) {
   </td></tr></table>`;
 }
 
+// "view" (solid crimson) and "download PDF" (outlined) side by side; they stay readable on a 320px phone
+function mInvoiceButtons(links) {
+  const t = MAIL_TONE.crimson;
+  return `<table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+  <td dir="rtl" width="50%" align="center" bgcolor="${t.btn}" style="width:50%;background-color:${t.btn};background-image:linear-gradient(${t.btn},${t.btn});border-radius:12px;">
+    <a href="${escHtml(links.view)}" target="_blank" style="display:block;padding:14px 6px;font-family:${MAIL_FONT};font-size:14.5px;line-height:1.3;font-weight:700;color:${t.btnText};text-decoration:none;border-radius:12px;">🧾 عرض الفاتورة</a>
+  </td>
+  <td width="10" style="width:10px;font-size:0;line-height:0;">&nbsp;</td>
+  <td dir="rtl" width="50%" align="center" bgcolor="${t.tint}" style="width:50%;background-color:${t.tint};border:1px solid ${t.line};border-radius:12px;">
+    <a href="${escHtml(links.pdf)}" target="_blank" style="display:block;padding:13px 6px;font-family:${MAIL_FONT};font-size:14.5px;line-height:1.3;font-weight:700;color:${t.ink};text-decoration:none;border-radius:12px;">⬇ تحميل PDF</a>
+  </td></tr></table>`;
+}
+
 function mSteps(items, t) {
   return `<table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0">${items.map((s, i) => `
   <tr>
@@ -3327,7 +3400,7 @@ function validityCopy(v) {
   };
 }
 
-function buildCodeEmail({ product, code, codes, note, orderId, validity }) {
+function buildCodeEmail({ product, code, codes, note, orderId, validity, invoice }) {
   const t = MAIL_TONE.mint;
   const v = validity || codeValidity();
   const vc = validityCopy(v);
@@ -3393,6 +3466,8 @@ function buildCodeEmail({ product, code, codes, note, orderId, validity }) {
     ], t),
     mGap(6),
     mNote(t, `<strong>تأكد من المنطقة:</strong> بطاقات ${lat('PlayStation')} مرتبطة بمنطقة محددة، فيجب أن تطابق منطقة حسابك منطقة البطاقة قبل إدخال الكود.`),
+    ...(invoice ? [mGap(20), `<p dir="rtl" style="margin:0 0 4px;${MB}font-size:16px;line-height:1.6;font-weight:800;color:${MC.h};">🧾 فاتورة طلبك جاهزة</p>`,
+      mP(`${invoice.total ? `الإجمالي <strong style="color:#FDFDFF;">${escHtml(dzd(invoice.total))}</strong>` : 'فاتورة طلبك'} — يمكنك عرضها أو تحميلها بصيغة PDF في أي وقت، وتجدها أيضاً في حسابك على الموقع.`, 'font-size:14px;'), mInvoiceButtons(invoice.links)] : []),
     mGap(26),
     mP(`الكود لا يعمل؟ راسلنا من صفحة الدعم في الموقع${orderId ? ' وأرسل رقم الطلب' : ''}، وسنتابع معك.`, 'font-size:14px;'),
     mButton(MAIL_SITE, 'العودة إلى المتجر', t),
@@ -3408,7 +3483,7 @@ function buildCodeEmail({ product, code, codes, note, orderId, validity }) {
   });
 }
 
-function buildCodeText({ product, code, codes, note, orderId, validity }) {
+function buildCodeText({ product, code, codes, note, orderId, validity, invoice }) {
   const vc = validityCopy(validity || codeValidity());
   const list = (Array.isArray(codes) && codes.length ? codes : [code]).map(c => String(c == null ? '' : c));
   const codeBlock = list.length > 1 ? `الأكواد (${list.length}):\n` + list.map((c, i) => `${i + 1}) ${c}`).join('\n') : `الكود:\n${list[0]}`;
@@ -3421,7 +3496,11 @@ ${codeBlock}
 ${vc.title}
 ${vc.sub}
 
-لا تشارك الكود مع أحد — من يملكه يستطيع استخدامه.
+لا تشارك الكود مع أحد — من يملكه يستطيع استخدامه.${invoice ? `
+
+فاتورة طلبك${invoice.total ? ` (${dzd(invoice.total)})` : ''}:
+عرض: ${invoice.links.view}
+تحميل PDF: ${invoice.links.pdf}` : ''}
 
 طريقة التفعيل على PlayStation:
 1) افتح PlayStation Store من جهازك أو من المتصفح.

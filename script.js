@@ -178,7 +178,7 @@ const T={
     loading_data:'تحميل البيانات...',loading_done:'أهلاً بك!',
     order_pend:'🆕 قيد المراجعة',order_proc:'قيد المعالجة',
     order_done:'تم التسليم',order_rej:'مرفوض',
-    inv_btn:'الفاتورة',inv_title:'فاتورة طلبك',inv_png:'تحميل صورة PNG',inv_pdf:'تحميل PDF',inv_mail_lbl:'أرسل نسخة إلى بريد إلكتروني',inv_send:'إرسال الفاتورة',inv_sent:'تم إرسال الفاتورة ✓ (تفقّد بريدك ومجلد الرسائل غير المرغوبة)',inv_busy:'جارٍ التحضير…',inv_err:'تعذّر تحضير الفاتورة، حاول مرة أخرى',inv_bad_mail:'أدخل بريداً إلكترونياً صحيحاً',inv_quota:'تعذّر الإرسال اليوم — حمّل الفاتورة بدلاً من ذلك',inv_note:'لا تتضمّن الفاتورة أكواد البطاقات حفاظاً على أمانها. وهي وصل تأكيد لعملية شراء رقمية وليست فاتورة ضريبية رسمية.',inv_mail_ph:'name@example.com',
+    inv_btn:'الفاتورة',inv_open:'🧾 عرض / تحميل الفاتورة',inv_ready:'🧾 فاتورة طلبك جاهزة — افتح الإشعارات لعرضها وتحميلها',inv_title:'فاتورة طلبك',inv_png:'تحميل صورة PNG',inv_pdf:'تحميل PDF',inv_mail_lbl:'أرسل نسخة إلى بريد إلكتروني',inv_send:'إرسال الفاتورة',inv_sent:'تم إرسال الفاتورة ✓ (تفقّد بريدك ومجلد الرسائل غير المرغوبة)',inv_busy:'جارٍ التحضير…',inv_err:'تعذّر تحضير الفاتورة، حاول مرة أخرى',inv_bad_mail:'أدخل بريداً إلكترونياً صحيحاً',inv_quota:'تعذّر الإرسال اليوم — حمّل الفاتورة بدلاً من ذلك',inv_note:'لا تتضمّن الفاتورة أكواد البطاقات حفاظاً على أمانها. وهي وصل تأكيد لعملية شراء رقمية وليست فاتورة ضريبية رسمية.',inv_mail_ph:'name@example.com',
     or_text:'أو',send_support_placeholder:'اكتب مشكلتك...',
     t_added_cart:'أضيف للسلة',t_oos:'المنتج نفذ مؤقتاً',
     t_login_first:'سجل دخولك أولاً',t_region_done:'ريجن',
@@ -319,7 +319,7 @@ const T={
     loading_data:'Loading data...',loading_done:'Welcome!',
     order_pend:'🆕 Under Review',order_proc:'Processing',
     order_done:'Delivered',order_rej:'Rejected',
-    inv_btn:'Invoice',inv_title:'Your invoice',inv_png:'Download PNG image',inv_pdf:'Download PDF',inv_mail_lbl:'Send a copy to an e-mail address',inv_send:'Send invoice',inv_sent:'Invoice sent ✓ (check your inbox and spam folder)',inv_busy:'Preparing…',inv_err:'Could not prepare the invoice, please try again',inv_bad_mail:'Enter a valid e-mail address',inv_quota:'Could not send today — download the invoice instead',inv_note:'The invoice does not include gift-card codes, to keep them safe. It is a confirmation of a digital purchase, not an official tax invoice.',inv_mail_ph:'name@example.com',
+    inv_btn:'Invoice',inv_open:'🧾 View / download invoice',inv_ready:'🧾 Your invoice is ready — open notifications to view and download it',inv_title:'Your invoice',inv_png:'Download PNG image',inv_pdf:'Download PDF',inv_mail_lbl:'Send a copy to an e-mail address',inv_send:'Send invoice',inv_sent:'Invoice sent ✓ (check your inbox and spam folder)',inv_busy:'Preparing…',inv_err:'Could not prepare the invoice, please try again',inv_bad_mail:'Enter a valid e-mail address',inv_quota:'Could not send today — download the invoice instead',inv_note:'The invoice does not include gift-card codes, to keep them safe. It is a confirmation of a digital purchase, not an official tax invoice.',inv_mail_ph:'name@example.com',
     or_text:'or',send_support_placeholder:'Type your issue...',
     t_added_cart:'Added to cart',t_oos:'Product is out of stock',
     t_login_first:'Please sign in first',t_region_done:'Region',
@@ -1297,7 +1297,8 @@ function invTexts(){
   const i=$('invMail');if(i)i.placeholder=t('inv_mail_ph');
 }
 async function openInvoice(oid){
-  const o=(S.orders||[]).find(x=>x._id===oid);
+  let o=(S.orders||[]).find(x=>x._id===oid);
+  if(!o&&S.user&&RE_INV_ID.test(String(oid))){try{const d=await db.collection('orders').doc(oid).get();if(d.exists&&d.data().userId===S.user.uid)o=Object.assign({_id:oid},d.data());}catch(e){}}
   if(!o||o.status!=='done'||typeof GQInv==='undefined')return;
   ensureInvModal();invTexts();_inv=null;
   $('invImg').removeAttribute('src');$('invMsg').textContent='';$('invBusy').textContent=t('inv_busy');$('invMail').value=S.user?.email||'';
@@ -1709,8 +1710,13 @@ function loadNotifs(){
   const b=$('notifBadge');if(b){b.textContent=unread;b.classList.toggle('hidden',unread===0);}
   const list=$('notifList');if(!list)return;list.innerHTML='';
   if(!notifs.length){list.innerHTML=`<div class="ni-empty">${t('notif_empty')}</div>`;return;}
-  [...notifs].reverse().forEach(n=>{const d=document.createElement('div');d.className='ni'+(n.read?'':' unread');d.innerHTML=`<div class="ni-ttl">${san(n.title||'')}</div>${n.msg?`<div class="ni-msg">${san(n.msg)}</div>`:''}${n.code?`<div class="ni-code">${san(n.code)}</div>`:''}${codeUntilHTML(n.until)}<div class="ni-date">${san(n.date||'')}</div>`;list.appendChild(d);});
+  [...notifs].reverse().forEach(n=>{const d=document.createElement('div');d.className='ni'+(n.read?'':' unread');d.innerHTML=`<div class="ni-ttl">${san(n.title||'')}</div>${n.msg?`<div class="ni-msg">${san(n.msg)}</div>`:''}${n.code?`<div class="ni-code">${san(n.code)}</div>`:''}${codeUntilHTML(n.until)}${RE_INV_ID.test(String(n.inv||''))?`<button type="button" class="ni-inv" data-inv="${san(n.inv)}">${t('inv_open')}</button>`:''}<div class="ni-date">${san(n.date||'')}</div>`;list.appendChild(d);});
+  /* a new invoice is announced once, the moment the account shows it — the customer does not have to know where to look */
+  const fresh=notifs.find(n=>n&&!n.read&&RE_INV_ID.test(String(n.inv||''))&&!_invSeen.has(n.inv));
+  if(fresh){_invSeen.add(fresh.inv);try{toast(t('inv_ready'),'tok');}catch(e){}}
 }
+const RE_INV_ID=/^[A-Za-z0-9]{10,40}$/,_invSeen=new Set();
+$('notifList')?.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('.ni-inv');if(b){closeNotif();openInvoice(b.getAttribute('data-inv'));}});
 /* Opening the panel = the customer has seen them: the badge clears at once and the "read" flag is saved to the account
    (a transaction, so a notification the store adds at the same moment is never overwritten). The new ones stay highlighted
    until the panel is closed. If saving fails the flag stays unread and the next opening tries again. */

@@ -587,7 +587,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
   const start = src.lastIndexOf('/* ═══', src.indexOf('function escHtml'));
   const nfBlock = src.match(/\/\* NAMEFILTER:BEGIN \*\/[\s\S]*?\/\* NAMEFILTER:END \*\//)[0] + "\nconst safeName = (s, fallback = '') => (NF.bad(s) ? fallback : s);\n";
-  const T = new Function(nfBlock + src.slice(start) + ';return {buildResetEmail,buildResetText,buildVerifyEmail,buildVerifyText,buildCodeEmail,buildCodeText,buildLoginAlertEmail,buildLoginAlertText,codeValidity,monthEndISO,arDays};')();
+  const T = new Function(nfBlock + src.slice(start) + ';return {buildResetEmail,buildResetText,buildVerifyEmail,buildVerifyText,buildCodeEmail,buildCodeText,buildLoginAlertEmail,buildLoginAlertText,codeValidity,monthEndISO,arDays,mailScheme,MAIL_LIGHT_CSS};')();
   const evil = '<img src=x onerror=alert(1)>"&';
   const link = 'https://glitchqq.github.io/glitch-q/reset.html?mode=resetPassword&oobCode=abc123';
   const reset = T.buildResetEmail(link), code = T.buildCodeEmail({ product: evil, code: 'AAAA-BBBB\n<b>CCCC</b>', orderId: evil });
@@ -597,14 +597,21 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   const all = { reset, code, alert, verify };
 
   for (const [n, h] of Object.entries(all)) {
-    ck(`mail ${n}: RTL Arabic document, dark-native (declares a dark colour scheme), hidden preheader`, /<html dir="rtl" lang="ar"/.test(h) && /<meta name="color-scheme" content="dark">/.test(h) && /display:none;max-height:0/.test(h));
+    ck(`mail ${n}: RTL Arabic document, dark-native, declares dark + light so apps pick the matching theme, hidden preheader`, /<html dir="rtl" lang="ar"/.test(h) && /<meta name="color-scheme" content="dark light">/.test(h) && /display:none;max-height:0/.test(h));
+    ck(`mail ${n}: ships a light theme that only light-mode readers get (prefers-color-scheme: light), and the panel can preview either`, /@media \(prefers-color-scheme: light\)\{/.test(h) && /@media all\{/.test(T.mailScheme(h, 'light')) && !/prefers-color-scheme: light/.test(T.mailScheme(h, 'dark')) && /content="dark">/.test(T.mailScheme(h, 'dark')));
     ck(`mail ${n}: no scripts, iframes or plain-http links; the only image is the opaque header banner with alt text`, !/<script|<iframe|http:\/\//i.test(h.replace(/xmlns="http:\/\/www\.w3\.org\/1999\/xhtml"/, '')) && [...h.matchAll(/<img\b[^>]*>/g)].every(m => /src="https:\/\/glitchqq\.github\.io\/glitch-q\/assets\/logo\/mail-header\.png"/.test(m[0]) && /alt="GLITCH Q"/.test(m[0]) && /width="600" height="96"/.test(m[0])) && (h.match(/<img\b/g) || []).length === 1);
     /* Gmail (and others) drop dir= from <html>/<body>: every text block must carry its own direction, or Arabic sentences with Latin words come out scrambled */
     ck(`mail ${n}: every paragraph/heading/cell that holds text carries its own dir="rtl"`, [...h.matchAll(/<(p|h1|td)\b([^>]*)>(?=[^<]*[؀-ۿ])/g)].every(m => /\bdir="rtl"/.test(m[2])), [...h.matchAll(/<(p|h1|td)\b([^>]*)>(?=[^<]*[؀-ۿ])/g)].filter(m => !/\bdir="rtl"/.test(m[2])).map(m => m[0]).join(' | '));
     { /* what a reader sees inside Arabic text: no bare Latin word outside an isolated (dir=ltr/auto) span, code box or link */
       const vis = h.replace(/<head>[\s\S]*?<\/head>/, '').replace(/<span dir="(?:ltr|auto)"[^>]*>[\s\S]*?<\/span>/g, ' ').replace(/<div[^>]*\bdir="(?:ltr|auto)"[^>]*>[\s\S]*?<\/div>/g, ' ').replace(/<a\b[\s\S]*?<\/a>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#?\w+;/g, ' ');
       ck(`mail ${n}: no Latin word sits loose inside Arabic text (isolated, so the sentence order survives any mail app)`, !/[A-Za-z]{2,}/.test(vis), (vis.match(/[A-Za-z]{2,}/g) || []).join(',')); }
-    ck(`mail ${n}: dark-native — no light card/page/box backgrounds left`, !/(?:background-color|bgcolor)[:=]"?#(?:FFFFFF|FFF|F5F7FB|EDF0F6|FFF1F3|FFF6E0|FFF0F1|E8F8F1)\b/i.test(h.replace(/background-color:#FFFFFF;"?>\s*<\/td>/g, '')));
+    ck(`mail ${n}: dark-native — no light card/page/box backgrounds in the default (dark) theme`, !/(?:background-color|bgcolor)[:=]"?#(?:FFFFFF|FFF|F5F7FB|EDF0F6|FFF1F3|FFF6E0|FFF0F1|E8F8F1)\b/i.test(T.mailScheme(h, 'dark').replace(/background-color:#FFFFFF;"?>\s*<\/td>/g, '')));
+    { /* every dark surface / text colour the letter uses has a light counterpart, or a light-mode reader would get dark text on a light card */
+      const dark = T.mailScheme(h, 'dark');
+      const surfaces = ['#050507', '#0F0F14', '#16161D', '#08080B', '#240A10', '#2A1015', '#0C221A', '#241B09'].filter(c => new RegExp('(?:background-color:|bgcolor=")' + c, 'i').test(dark));
+      const texts = ['#F4F4F7', '#C9C9D6', '#9A9AA8', '#FF8A98', '#FF8A96', '#4BE0A5', '#F4B63E', '#FDFDFF'].filter(c => new RegExp('(?:^|;|")color:' + c, 'i').test(dark));
+      const miss = [...surfaces.map(c => ['bg', c]), ...texts.map(c => ['text', c])].filter(([k, c]) => !(k === 'bg' ? new RegExp('background-color:' + c, 'i') : new RegExp('color:' + c, 'i')).test(T.MAIL_LIGHT_CSS));
+      ck(`mail ${n}: light theme covers every colour the letter uses`, miss.length === 0, JSON.stringify(miss)); }
     ck(`mail ${n}: every href is https`, [...h.matchAll(/href="([^"]*)"/g)].every(m => m[1].startsWith('https://')));
     ck(`mail ${n}: old purple palette is gone`, !/7c3aed|c026d3|4c1d95/i.test(h));
   }
@@ -797,6 +804,48 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   const sentTo = fs.brevo.flatMap(b => b.messageVersions || []).map(v => v.to[0].email);
   ck('send: an address that was listed twice gets the newsletter ONCE', st === 200 && sentTo.filter(e => /^o\.?n\.?c\.?e@gmail\.com$/i.test(e)).length === 1 && sentTo.length === 2 && jj.sent === 2, JSON.stringify([jj, sentTo]));
   ck('send: the list is tidied by the send itself', nlDocs().length === 2);
+}
+
+/* ───────── round 15: the invoice arrives by itself — signed link in the code mail, a page that needs no login, an automatic mail for the other orders ───────── */
+{
+  seed(); fs.brevo = [];
+  put('settings/products', { products: [{ id: 'p1', cat: 'psn', name: 'PSN', val: 10, cur: 'EUR', sym: '€', sub: 'Europe', priceDZD: 3600 }] });
+  put('users/inv1', { email: 'cust@gmail.com', firstName: 'Ali', lastName: 'Ben', points: 5 });
+  const base = { userId: 'inv1', status: 'done', date: '2026-11-20', paymentMethod: 'baridimob', receiveMethod: 'email', receiveContact: 'delivery@gmail.com', accountEmail: 'cust@gmail.com', product: 'PSN 10 EUR', subtotalDZD: 10800, discountDZD: 1080, coupon: 'TEN', totalDZD: 9720, deliveredCode: 'SECRET-CODE-1234', items: [{ id: 'p1', name: 'PSN 10 EUR', qty: 3, unitDZD: 3600 }] };
+  put('orders/OrdInvAAAAAAAAAAAAA', base);
+  put('orders/OrdInvPhoneAAAAAAAA', { ...base, receiveMethod: 'phone', receiveContact: '0555123456' });
+  put('orders/OrdInvPendAAAAAAAAA', { ...base, status: 'pending' });
+  put('orders/OrdInvNoMailAAAAAAA', { ...base, userId: 'guest', accountEmail: '', receiveMethod: 'phone' });
+  let [st, jj] = await call('/admin/send-code', { idToken: await adm(), orderId: 'OrdInvAAAAAAAAAAAAA', code: 'AAAA-BBBB-CCCC' });
+  const html = (fs.brevo[0] || {}).htmlContent || '', txt = (fs.brevo[0] || {}).textContent || '';
+  const m = html.match(/invoice-view\.html\?o=OrdInvAAAAAAAAAAAAA&amp;t=([0-9a-f]{32})/) || html.match(/invoice-view\.html\?o=OrdInvAAAAAAAAAAAAA&t=([0-9a-f]{32})/);
+  ck('code mail: carries a signed invoice link (view + PDF download) and says the invoice is ready', st === 200 && !!m && /dl=pdf/.test(html) && /فاتورة طلبك جاهزة/.test(html) && /9,720/.test(html), JSON.stringify([st, !!m]));
+  ck('code mail: the plain-text part has the invoice links too', /invoice-view\.html\?o=OrdInvAAAAAAAAAAAAA&t=[0-9a-f]{32}/.test(txt) && /&dl=pdf/.test(txt));
+  const T1 = m && m[1];
+  const idata = (o, t) => call('/invoice/data?o=' + o + '&t=' + t, null, { method: 'GET' });
+  [st, jj] = await idata('OrdInvAAAAAAAAAAAAA', T1);
+  ck('invoice page data: a valid link returns the invoice (lines, totals, delivery) without any sign-in', st === 200 && jj.ok && jj.inv.total === 9720 && jj.inv.lines.length === 1 && jj.inv.lines[0].qty === 3 && jj.inv.coupon === 'TEN' && jj.inv.customer === 'Ali Ben', JSON.stringify(jj).slice(0, 200));
+  ck('invoice page data: the gift code is never in it and the account e-mail is masked', !/SECRET-CODE|AAAA-BBBB-CCCC/.test(JSON.stringify(jj)) && jj.inv.email === 'cu***@gmail.com', jj.inv.email);
+  [st] = await idata('OrdInvAAAAAAAAAAAAA', '0'.repeat(32)); ck('invoice page data: a wrong token → 404', st === 404, st);
+  [st] = await idata('OrdInvPhoneAAAAAAAA', T1); ck('invoice page data: a token made for another order opens nothing', st === 404, st);
+  [st] = await idata('OrdInvAAAAAAAAAAAAA', 'zz'); ck('invoice page data: a malformed token → 404', st === 404, st);
+  [st] = await idata('x', T1); ck('invoice page data: a malformed id → 404', st === 404, st);
+  [st] = await call('/invoice/data?o=OrdInvAAAAAAAAAAAAA&t=' + T1, null, { method: 'GET', origin: 'https://evil.example' }); ck('invoice page data: only the store\'s own origin may call it', st === 403, st);
+  const ipz = fresh(); let last = 0; for (let i = 0; i < 45; i++) last = (await call('/invoice/data?o=OrdInvAAAAAAAAAAAAA&t=' + '1'.repeat(32), null, { method: 'GET', ip: ipz }))[0]; ck('invoice page data: guessing tokens is rate-limited per visitor (429)', last === 429, last);
+
+  fs.brevo = [];
+  [st] = await call('/admin/invoice-mail', { orderId: 'OrdInvPhoneAAAAAAAA' }); ck('invoice mail: no token → 401', st === 401);
+  [st] = await call('/admin/invoice-mail', { idToken: await tok('u1'), orderId: 'OrdInvPhoneAAAAAAAA' }); ck('invoice mail: an ordinary customer → 403', st === 403 && fs.brevo.length === 0);
+  [st] = await call('/admin/invoice-mail', { idToken: await adm(), orderId: 'OrdInvPendAAAAAAAAA' }); ck('invoice mail: an order that is not delivered yet → 409, nothing sent', st === 409 && fs.brevo.length === 0, st);
+  [st] = await call('/admin/invoice-mail', { idToken: await adm(), orderId: 'OrdInvNoMailAAAAAAA' }); ck('invoice mail: no address on file → 422', st === 422, st);
+  [st] = await call('/admin/invoice-mail', { idToken: await adm(), orderId: 'short' }); ck('invoice mail: malformed id → 400', st === 400, st);
+  [st, jj] = await call('/admin/invoice-mail', { idToken: await adm(), orderId: 'OrdInvPhoneAAAAAAAA' });
+  const ih = (fs.brevo[0] || {}).htmlContent || '';
+  ck('invoice mail: goes to the ACCOUNT e-mail (the delivery was by phone) with view + download buttons and the totals', st === 200 && fs.brevo.length === 1 && fs.brevo[0].to[0].email === 'cust@gmail.com' && /invoice-view\.html\?o=OrdInvPhoneAAAAAAAA/.test(ih) && /dl=pdf/.test(ih) && /9,720/.test(ih) && !/SECRET-CODE/.test(ih), JSON.stringify([st, fs.brevo.length]));
+  ck('invoice mail: it is logged as an invoice mail', (get('mail_log/recent') || { items: [] }).items.some(x => x.k === 'invoice' && x.ok));
+  for (let i = 0; i < 4; i++) [st, jj] = await call('/admin/invoice-mail', { idToken: await adm(), orderId: 'OrdInvPhoneAAAAAAAA' });
+  ck('invoice mail: repeated calls for one order stop after a few (never a flood of identical mails)', fs.brevo.length <= 4 && jj.skipped === 'already sent', JSON.stringify([fs.brevo.length, jj]));
+  [st] = await call('/admin/invoice-mail', null, { method: 'GET' }); ck('invoice mail: GET → 405', st === 405);
 }
 
 /* ───────── round 15: every mail leaves a trace, and the System check tells the owner why something did not arrive ───────── */

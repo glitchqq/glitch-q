@@ -416,14 +416,36 @@ window.launchScan=launchScan;window.launchBackup=launchBackup;window.launchRun=l
 /* ══ NEWSLETTER COMPOSER ══
    The page only collects the text. Rendering (preview), the test mail and the real send all happen in the Worker, which checks
    that the caller is the owner. The real send unlocks only after a test mail for the SAME content went out to the owner. */
-const NL_ERR={'Subject required':'اكتب عنواناً للرسالة (3 أحرف على الأقل)','Message is too short':'نص الرسالة قصير جداً','The button needs a label and an https link':'الزر يحتاج نصاً ورابطاً يبدأ بـ https://','Email sending limit reached':'وصلت حد الإرسال في Brevo (غالباً 300 يومياً). اضغط الإرسال غداً لإكمال الباقي.','Email not configured':'مفتاح Brevo أو إعدادات الـWorker غير مكتملة','Email provider refused the message':'مزوّد البريد (Brevo) رفض الرسالة','Too many requests':'محاولات كثيرة — انتظر قليلاً','Forbidden':'هذا الحساب ليس حساب المالك'};
-let nlTested='',nlBusy=false;
-function nlVals(){const g=id=>(document.getElementById(id)?.value||'');return{subject:g('nlSubject').trim(),preheader:g('nlPre').trim(),body:g('nlBody'),ctaLabel:g('nlCta').trim(),ctaUrl:g('nlCtaUrl').trim()};}
+const NL_ERR={'The button needs a label':'اكتب نص الزر (مثلاً: تسوّق الآن) أو امسح الرابط','The button link is not valid':'رابط الزر غير صالح — اكتب عنوان موقع مثل glitchqq.github.io/glitch-q','Subject required':'اكتب عنواناً للرسالة (3 أحرف على الأقل)','Message is too short':'نص الرسالة قصير جداً','The button needs a label and an https link':'الزر يحتاج نصاً ورابطاً يبدأ بـ https://','Email sending limit reached':'وصلت حد الإرسال في Brevo (غالباً 300 يومياً). اضغط الإرسال غداً لإكمال الباقي.','Email not configured':'مفتاح Brevo أو إعدادات الـWorker غير مكتملة','Email provider refused the message':'مزوّد البريد (Brevo) رفض الرسالة','Too many requests':'محاولات كثيرة — انتظر قليلاً','Forbidden':'هذا الحساب ليس حساب المالك'};
+let nlTested='',nlBusy=false,nlSch='dark';
+/* The button link: what is typed → a safe https address (same rules as the Worker's nlUrl). '' = not a web address. */
+function nlNormUrl(raw){
+  let u=String(raw==null?'':raw).replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,600);
+  if(!u)return '';
+  if(/^(javascript|data|vbscript|file|blob|about|mailto|tel):/i.test(u))return '';
+  if(/\s/.test(u.split(/[/?#]/)[0]))return '';
+  if(/^http:\/\//i.test(u))u='https://'+u.slice(7);else if(!/^https:\/\//i.test(u))u='https://'+u.replace(/^\/+/,'');
+  try{const x=new URL(u);if(x.protocol!=='https:'||x.username||x.password||!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(x.hostname))return '';return x.href.slice(0,500);}catch(e){return '';}
+}
+function nlVals(){const g=id=>(document.getElementById(id)?.value||'');const rawUrl=g('nlCtaUrl').trim();return{subject:g('nlSubject').trim(),preheader:g('nlPre').trim(),body:g('nlBody'),ctaLabel:g('nlCta').trim(),ctaUrl:nlNormUrl(rawUrl)||rawUrl};}
+/* shows, as the owner types, what the button will really point to — so a wrong link is seen before the preview, not after */
+function nlHint(){
+  const h=document.getElementById('nlCtaHint');if(!h)return;
+  const raw=(document.getElementById('nlCtaUrl')?.value||'').trim(),label=(document.getElementById('nlCta')?.value||'').trim();
+  if(!raw&&!label){h.textContent='';h.className='nl-hint';return;}
+  const u=nlNormUrl(raw);
+  if(raw&&!u){h.className='nl-hint bad';h.textContent='هذا ليس عنوان موقع صالحاً (مثال: glitchqq.github.io/glitch-q)';return;}
+  if(raw&&!label){h.className='nl-hint bad';h.textContent='اكتب نص الزر أيضاً (مثلاً: تسوّق الآن)';return;}
+  if(label&&!raw){h.className='nl-hint bad';h.textContent='اكتب رابط الزر أيضاً';return;}
+  h.className='nl-hint ok';h.textContent='سيفتح الزر: '+u;
+}
+function nlFixUrl(){const el=document.getElementById('nlCtaUrl');if(!el)return;const u=nlNormUrl(el.value);if(u&&u!==el.value.trim())el.value=u;nlHint();nlGate();}
+function nlScheme(x){nlSch=x==='light'?'light':'dark';document.getElementById('nlSchDark')?.classList.toggle('on',nlSch==='dark');document.getElementById('nlSchLight')?.classList.toggle('on',nlSch==='light');if(document.getElementById('nlPreviewBox')?.style.display==='block')nlPreview();}
 /* a content fingerprint: same text → same campaign (so a second press continues it, never duplicates); edited text → a new campaign */
 function nlCampaign(v){const s=[v.subject,v.preheader,v.body.replace(/\r/g,''),v.ctaLabel,v.ctaUrl].join('\u0001');let a=5381,b=52711;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=((a*33)^c)>>>0;b=((b*31)+c)>>>0;}return 'c'+a.toString(36)+b.toString(36)+s.length.toString(36);}
 function nlDirty(){
   const v=nlVals(),len=document.getElementById('nlLen');if(len)len.textContent=v.body.length;
-  nlGate();
+  nlHint();nlGate();
 }
 function nlGate(){
   const btn=document.getElementById('nlSendBtn');if(!btn)return;const v=nlVals();
@@ -436,7 +458,7 @@ async function nlPost(mode,extra){
   const v=nlVals();
   try{
     const tok=await auth.currentUser.getIdToken();
-    const r=await fetch(WORKER+'/admin/newsletter',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({idToken:tok,mode},v,extra||{}))});
+    const r=await fetch(WORKER+'/admin/newsletter',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({idToken:tok,mode,scheme:nlSch},v,extra||{}))});
     const j=await r.json().catch(()=>({}));
     return Object.assign({status:r.status,ok:!!(r.ok&&j.ok)},j,{error:j.error?(NL_ERR[j.error]||j.error):(r.ok?'':'خطأ '+r.status)});
   }catch(e){return{ok:false,error:'تعذّر الاتصال بالخادم'};}
@@ -533,4 +555,67 @@ async function retRun(dry){
   const r=j.result||{};
   const parts=Object.keys(RET_LABELS).filter(k=>Number(r[k])>0).map(k=>`${RET_LABELS[k]}: <b>${Number(r[k])}</b>`);
   out.innerHTML=(dry?'<b>معاينة</b> — لم يُرسَل شيء. ':'<b>تم التنفيذ.</b> ')+(r.skipped?`<span style="color:var(--amber)">تخطّى: ${esc(String(r.skipped))}</span> `:'')+(parts.length?parts.join(' · '):'لا يوجد ما يستحق الإرسال الآن');
+}
+
+/* ══ Duplicates: one person, one row ══ (Worker mode "clean"; the Worker also does it before every send) */
+async function nlClean(){
+  const b=document.getElementById('nlCleanBtn');if(b)b.disabled=true;
+  const r=await nlPost('clean');if(b)b.disabled=false;
+  if(!r.ok){aToast(r.error||'تعذّر التنظيف (تأكد من نشر Worker v19)','err');return;}
+  aToast(r.removed?`تم حذف ${r.removed} تكرار — الباقي ${r.after} مشترك`:'لا يوجد تكرار — القائمة نظيفة','ok');
+  if(typeof loadNewsletter==='function')loadNewsletter();
+}
+
+/* ══ SYSTEM CHECK — asks the Worker, which asks Brevo / Firebase / Telegram / the push service for real ══ */
+const DG_KIND={reset:'إعادة تعيين كلمة المرور',verify:'تفعيل الحساب',code:'كود الطلب',invoice:'فاتورة',newsletter:'النشرة',retention:'تذكير/عرض',alert:'تنبيه دخول',notice:'إشعار',test:'تجربة'};
+function dgRow(kind,title,fix){const ic=kind==='ok'?'circle-check':kind==='warn'?'triangle-exclamation':'circle-xmark';return `<div class="dg-row dg-${kind}"><i class="fa-solid fa-${ic}"></i><div><b>${title}</b>${fix?`<div class="fix">${fix}</div>`:''}</div></div>`;}
+function dgAgo(ms){if(!ms)return '—';const m=Math.round((Date.now()-ms)/60000);if(m<1)return 'الآن';if(m<60)return 'قبل '+m+' دقيقة';const h=Math.round(m/60);if(h<48)return 'قبل '+h+' ساعة';return 'قبل '+Math.round(h/24)+' يوماً';}
+function diagHtml(d){
+  const rows=[];
+  rows.push(d.v>=19?dgRow('ok','نسخة الـWorker المنشورة: v'+esc(d.v)):dgRow('bad','نسخة الـWorker قديمة (v'+esc(d.v)+')','الصق ملف worker.js الجديد في Cloudflare ثم Deploy.'));
+  const b=d.brevo||{};
+  if(!d.secrets.brevo||b.why==='no_key')rows.push(dgRow('bad','مفتاح Brevo غير موجود في الـWorker','Cloudflare ← Workers ← glitchq-proxy ← Settings ← Variables and Secrets ← أضف BREVO_API_KEY (Secret). بدونه لا يُرسل أي إيميل: لا كود ولا إعادة تعيين ولا فاتورة.'));
+  else if(!b.ok)rows.push(dgRow('bad','Brevo رفض المفتاح (رمز '+esc(b.status)+')','المفتاح خاطئ أو ملغى. أنشئ مفتاحاً جديداً: Brevo ← SMTP & API ← API Keys، وضعه في BREVO_API_KEY.'));
+  else{
+    const cr=(b.plan||[]).map(p=>Number(p.credits)).filter(n=>n>=0);const left=cr.length?Math.min.apply(null,cr):null;
+    rows.push(left!==null&&left<40?dgRow('warn','Brevo يعمل — لكن المتبقي اليوم '+esc(left)+' رسالة فقط','الحد المجاني ~300 يومياً مشترك بين كل الرسائل. عند نفاده لا يصل شيء حتى الغد.'):dgRow('ok','Brevo يعمل'+(left!==null?' — المتبقي اليوم: '+esc(left)+' رسالة':'')));
+    const sd=b.sender||{};
+    if(!sd.found)rows.push(dgRow('bad','عنوان المُرسِل '+esc(sd.email)+' غير مسجّل في Brevo','Brevo ← Senders, Domains & Dedicated IPs ← Senders ← Add a sender، فعّله من رسالة التأكيد. هذا أشهر سبب لعدم وصول الرسائل.'));
+    else if(!sd.active)rows.push(dgRow('bad','عنوان المُرسِل '+esc(sd.email)+' غير مفعّل في Brevo','افتح رسالة التأكيد التي أرسلها Brevo لهذا العنوان واضغط التفعيل.'));
+    if(sd.freeMailbox)rows.push(dgRow('warn','المُرسِل عنوان Gmail — الرسائل قد تذهب إلى «الرسائل غير المرغوبة» أو تُرفض','Gmail لا يسمح لخدمة خارجية بالإرسال باسم @gmail.com. الحل الدائم: دومين خاص (أي دومين رخيص) تضيفه في Brevo مع سجلات DKIM وSPF ثم تستعمل عنواناً مثل noreply@دومينك. أخبرني عندها لأغيّر العنوان في الكود.'));
+  }
+  const f=d.firebase||{};
+  if(!d.secrets.firebase||f.why==='no_token')rows.push(dgRow('bad','تعذّر الحصول على صلاحية Firebase (FIREBASE_SERVICE_ACCOUNT)','الإعداد ناقص أو غير صالح — يتعطل معه إعادة تعيين كلمة المرور وحذف الحسابات وكل أعمال الخادم.'));
+  else if(f.ok)rows.push(dgRow('ok','إنشاء روابط إعادة تعيين كلمة المرور يعمل'));
+  else rows.push(dgRow('bad','Firebase رفض إنشاء رابط إعادة التعيين: '+esc(f.why||f.status),'غالباً حساب الخدمة بلا صلاحية: Google Cloud ← IAM ← حساب الخدمة ← أضف دور «Firebase Authentication Admin»، وتأكد أن Identity Toolkit API مفعّل.'));
+  rows.push(d.secrets.telegram?dgRow('ok','تيليجرام مُعدّ (إشعار الطلبات الأساسي)'):dgRow('bad','تيليجرام غير مُعدّ','أضف TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID — بدونهما لا يستقبل الموقع طلبات.'));
+  const p=d.push||{};
+  if(p.error)rows.push(dgRow('warn','تعذّر قراءة حالة الإشعارات'));
+  else{
+    if(!p.devices)rows.push(dgRow('bad','لا يوجد أي جوال مفعّل لاستقبال إشعارات الطلبات','افتح اللوحة من الجوال ← الإعدادات ← «تفعيل على هذا الجهاز». على iPhone: أضف اللوحة للشاشة الرئيسية أولاً ثم افتحها من الأيقونة.'));
+    else rows.push(dgRow('ok','أجهزة الإشعارات المفعّلة: '+esc(p.devices)));
+    if(p.last)rows.push(p.last.sent>0?dgRow('ok','آخر إشعار طلب أُرسل '+dgAgo(p.last.at)+' إلى '+esc(p.last.sent)+' من '+esc(p.last.devices)+' جهاز'):dgRow('bad','آخر إشعار ('+dgAgo(p.last.at)+') لم يصل لأي جهاز: '+esc(p.last.codes||''),'إن كان "no device enabled" ففعّل الإشعارات على جوالك. وإلا فالجهاز لم يعد صالحاً — أوقفه ثم فعّله من جديد.'));
+  }
+  const log=(d.mail||[]);
+  const bad=log.filter(x=>!x.ok);
+  rows.push(log.length?(bad.length?dgRow('warn','آخر '+log.length+' رسالة: '+bad.length+' فشلت (التفاصيل أدناه)'):dgRow('ok','آخر '+log.length+' رسالة سلّمها الخادم إلى Brevo بنجاح')):dgRow('warn','لا توجد رسائل مسجّلة بعد','أرسل إيميلاً تجريبياً بالزر أعلاه.'));
+  let tbl='';
+  if(log.length)tbl='<table class="dg-log"><tbody>'+log.map(x=>`<tr><td>${x.ok?'✅':'❌'}</td><td>${esc(DG_KIND[x.k]||x.k)}</td><td dir="ltr">${esc(x.to)}</td><td>${dgAgo(x.t)}</td><td dir="ltr" style="color:var(--dim)">${x.ok?'':esc(x.s)+' '+esc(x.e)}</td></tr>`).join('')+'</tbody></table>';
+  return rows.join('')+tbl+'<p class="push-note" style="margin-top:8px">«سلّمها إلى Brevo» تعني أن Brevo قبلها؛ وصولها لصندوق الزبون (أو للرسائل غير المرغوبة) يتأكد منه الإيميل التجريبي.</p>';
+}
+async function diagRun(){
+  const b=document.getElementById('diagRun'),box=document.getElementById('diagBody');if(b)b.disabled=true;box.innerHTML='<div class="push-note">جارٍ الفحص…</div>';
+  const r=await adminWk('/admin/diag',{action:'run'});if(b)b.disabled=false;
+  if(r.status===404||r.status===0||!r.data||r.data.error==='Not found'){box.innerHTML=dgRow('bad','الـWorker المنشور لا يعرف الفحص (نسخة أقدم من v19)','الصق ملف worker.js الجديد في Cloudflare ثم Deploy.');return;}
+  if(!r.ok){box.innerHTML=dgRow('bad',r.status===429?'محاولات كثيرة — انتظر قليلاً':'تعذّر الفحص (رمز '+esc(r.status)+')');return;}
+  box.innerHTML=diagHtml(r.data);
+}
+async function diagMail(){
+  const b=document.getElementById('diagMail'),box=document.getElementById('diagBody');if(b)b.disabled=true;
+  const r=await adminWk('/admin/diag',{action:'mailtest'});if(b)b.disabled=false;
+  const d=r.data||{};
+  if(r.status===429){aToast('انتظر 10 دقائق قبل تجربة أخرى','warn');return;}
+  if(d.ok){aToast('أُرسل الإيميل التجريبي إلى '+(d.to||'بريدك')+' — افتحه، وإن لم تجده في الوارد فابحث في «الرسائل غير المرغوبة»','ok',9000);}
+  else aToast('فشل الإرسال: '+(d.detail||('رمز '+r.status)),'err',9000);
+  diagRun();
 }
