@@ -69,7 +69,7 @@ export default {
 
     try {
       const routes = {
-        '/health':                 () => json({ ok: true, v: 18 }, 200, cors),
+        '/health':                 () => json({ ok: true, v: WORKER_V }, 200, cors),
         '/maintenance':            () => handleMaintenance(request, env, cors),
         '/ticker':                 () => handleTicker(request, env, cors),
         '/stats/visit':            () => handleVisit(request, env, cors, ctx),
@@ -103,6 +103,7 @@ export default {
         '/admin/notify-email':     () => handleAdminNotifyEmail(request, env, cors),
         '/admin/product-image':    () => handleAdminProductImage(request, env, cors),
         '/admin/push':             () => handleAdminPush(request, env, cors),
+        '/admin/diag':             () => handleAdminDiag(request, env, cors),
         '/admin/retention':        () => handleAdminRetention(request, env, cors),
         '/account/invoice-email':  () => handleInvoiceEmail(request, env, cors),
         '/account/claim-email':    () => handleClaimEmail(request, env, cors),
@@ -891,7 +892,7 @@ function buildInvoiceEmail(inv) {
   const cell = (s, extra = '') => `<td dir="auto" valign="top" style="padding:10px 8px;border-bottom:1px solid ${MC.line};font-family:${MAIL_FONT};font-size:13px;line-height:1.6;color:${MC.h};${extra}">${s}</td>`;
   const head = (s, extra = '') => `<td dir="auto" style="padding:10px 8px;background-color:#7A0A1E;font-family:${MAIL_FONT};font-size:12px;font-weight:700;color:#FFFFFF;${extra}">${s}</td>`;
   const rows = inv.lines.map(l => `<tr>${cell(`<span dir="auto" style="unicode-bidi:isolate;">${escHtml(l.name)}</span><div style="font-size:11px;color:${MC.dim};">${escHtml(l.region)}</div>`)}${cell(String(l.qty), 'text-align:center;')}${cell(escHtml(dzd(l.unit)), 'text-align:center;white-space:nowrap;')}${cell(`<strong>${escHtml(dzd(l.total))}</strong>`, 'text-align:left;white-space:nowrap;')}</tr>`).join('');
-  const sum = (label, val, strong) => `<tr><td colspan="3" dir="rtl" style="padding:8px;font-family:${MAIL_FONT};font-size:${strong ? 15 : 13}px;color:${strong ? '#FFFFFF' : MC.dim};text-align:right;${strong ? 'font-weight:800;' : ''}">${label}</td><td style="padding:8px;font-family:${MAIL_FONT};font-size:${strong ? 16 : 13}px;font-weight:800;color:${strong ? t.ink : MC.h};text-align:left;white-space:nowrap;">${escHtml(val)}</td></tr>`;
+  const sum = (label, val, strong) => `<tr><td colspan="3" dir="rtl" style="padding:8px;font-family:${MAIL_FONT};font-size:${strong ? 15 : 13}px;color:${strong ? '#FDFDFF' : MC.dim};text-align:right;${strong ? 'font-weight:800;' : ''}">${label}</td><td style="padding:8px;font-family:${MAIL_FONT};font-size:${strong ? 16 : 13}px;font-weight:800;color:${strong ? t.ink : MC.h};text-align:left;white-space:nowrap;">${escHtml(val)}</td></tr>`;
   const table = `<table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${MC.box}" style="background-color:${MC.box};border:1px solid ${MC.line};border-radius:12px;border-collapse:separate;overflow:hidden;">
     <tr>${head('المنتج / Product')}${head('الكمية', 'text-align:center;')}${head('السعر', 'text-align:center;')}${head('المجموع', 'text-align:left;')}</tr>${rows}
     ${inv.discount > 0 ? sum(`خصم${inv.coupon ? ` (${escHtml(inv.coupon)})` : ''}`, '− ' + dzd(inv.discount), false) : ''}${sum('الإجمالي / Total', dzd(inv.total), true)}</table>`;
@@ -939,7 +940,7 @@ async function handleInvoiceEmail(request, env, cors) {
   if (await dHit(env, `invall_${day}`, INVOICE_MAILS_PER_DAY, 129600)) return json({ error: 'Daily e-mail limit reached, please download the invoice instead', code: 'quota' }, 503, cors);
   const [u, cat] = await Promise.all([fsGet(env, `users/${uid}`), loadCatalog(env)]);
   const inv = buildInvoiceData(oid, o.data, u.exists ? u.data : {}, cat, String(claims.email || '').toLowerCase());
-  const r = await sendBrevo(env, { to, subject: `فاتورة طلبك | Glitch Q`, html: buildInvoiceEmail(inv), text: buildInvoiceText(inv) });
+  const r = await sendBrevo(env, { kind: 'invoice', to, subject: `فاتورة طلبك | Glitch Q`, html: buildInvoiceEmail(inv), text: buildInvoiceText(inv) });
   if (!r.ok) return json({ error: 'Could not send the e-mail' }, 502, cors);
   return json({ ok: true }, 200, cors);
 }
@@ -1014,7 +1015,7 @@ async function vapidHeader(env, endpoint) {
 
 async function pushSubs(env) {
   const rows = await fsQuery(env, 'admin_push', { limit: PUSH_MAX_DEVICES + 5 });
-  return rows.filter(r => r.id !== '_vapid' && pushEndpointOk(r.data.endpoint) && r.data.p256dh && r.data.auth).slice(0, PUSH_MAX_DEVICES + 5)
+  return rows.filter(r => r.id[0] !== '_' && pushEndpointOk(r.data.endpoint) && r.data.p256dh && r.data.auth).slice(0, PUSH_MAX_DEVICES + 5)
     .map(r => ({ id: r.id, endpoint: r.data.endpoint, p256dh: r.data.p256dh, auth: r.data.auth, label: String(r.data.label || ''), ts: r.data.ts || null }));
 }
 
@@ -1036,12 +1037,14 @@ async function pushSendOne(env, sub, bytes, ttl) {
 async function pushAdmin(env, msg, ttl = 6 * 3600) {
   try {
     const subs = await pushSubs(env);
-    if (!subs.length) return { sent: 0, failed: 0, devices: 0, results: [] };
+    if (!subs.length) { await fsCommit(env, [fsWrite(env, 'admin_push/_last', { fields: { at: Date.now(), kind: String(msg.t || '').slice(0, 12), devices: 0, sent: 0, codes: 'no device enabled' } })]); return { sent: 0, failed: 0, devices: 0, results: [] }; }
     const bytes = new TextEncoder().encode(JSON.stringify(msg));
     if (bytes.length > 3000) return { sent: 0, failed: subs.length, devices: subs.length, results: [] };
     const results = await Promise.all(subs.map(s => pushSendOne(env, s, bytes, ttl)));
     const dead = results.filter(r => r.gone);
-    if (dead.length) await fsCommit(env, dead.map(r => fsWrite(env, `admin_push/${r.id}`, { delete: true })));
+    const writes = dead.map(r => fsWrite(env, `admin_push/${r.id}`, { delete: true }));
+    writes.push(fsWrite(env, 'admin_push/_last', { fields: { at: Date.now(), kind: String(msg.t || '').slice(0, 12), devices: subs.length, sent: results.filter(r => r.ok).length, codes: results.map(r => r.host.split('.')[0] + ':' + r.status).join(' ').slice(0, 200) } }));
+    await fsCommit(env, writes);
     return { sent: results.filter(r => r.ok).length, failed: results.filter(r => !r.ok).length, devices: subs.length, results };
   } catch (e) { console.error('PUSH_ALL_FAIL ' + e.message); return { sent: 0, failed: 0, devices: 0, results: [], error: true }; }
 }
@@ -1091,6 +1094,75 @@ async function handleAdminPush(request, env, cors) {
     }
   } catch (e) { console.error('ADMIN_PUSH_FAIL ' + e.message); return json({ error: 'Internal error' }, 500, cors); }
   return json({ error: 'Unknown action' }, 400, cors);
+}
+
+/* ═══════════════════════════════════════
+   SYSTEM CHECK — what the panel's "System check" card calls (owner only)
+   Silent failures were the problem: a reset mail, an order alert or an invoice that "does not arrive" gives the owner nothing to act on.
+   Every check below asks the real service and answers in one word the panel can turn into a plain sentence. No secret value ever leaves the Worker.
+   POST /admin/diag { idToken, action: 'run' | 'mailtest' }
+═══════════════════════════════════════ */
+async function handleAdminDiag(request, env, cors) {
+  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
+  const body = await readJson(request, 2048);
+  if (!body) return json({ error: 'Invalid data' }, 400, cors);
+  const a = await who(body.idToken, env, cors, false);
+  if (a.err) return a.err;
+  if (!isAdminClaims(a.claims, env)) return json({ error: 'Forbidden' }, 403, cors);
+  if (hit('adiag', 40, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+  const act = String(body.action || 'run');
+
+  if (act === 'mailtest') {
+    if (hit('adiag-mail', 5, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+    const to = String(a.claims.email).toLowerCase();
+    const r = await sendBrevo(env, { kind: 'test', to, subject: 'تجربة الإيميل | Glitch Q', html: buildResetEmail(MAIL_SITE + 'reset.html?mode=test'), text: buildResetText(MAIL_SITE + 'reset.html?mode=test') });
+    return json({ ok: r.ok, status: r.status || 0, detail: r.detail || '', to: maskEmail(to) }, 200, cors);
+  }
+  if (act !== 'run') return json({ error: 'Unknown action' }, 400, cors);
+
+  const out = { v: WORKER_V, at: Date.now(), secrets: { brevo: !!env.BREVO_API_KEY, firebase: !!env.FIREBASE_SERVICE_ACCOUNT, telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) } };
+  const jget = async (url, headers) => { try { const r = await fetch(url, { headers }); return { status: r.status, j: await r.json().catch(() => ({})) }; } catch (e) { return { status: 0, j: {}, err: e.message }; } };
+  const tasks = [];
+
+  tasks.push((async () => {
+    if (!env.BREVO_API_KEY) { out.brevo = { ok: false, why: 'no_key' }; return; }
+    const h = { 'api-key': env.BREVO_API_KEY, Accept: 'application/json' };
+    const [acc, snd] = await Promise.all([jget('https://api.brevo.com/v3/account', h), jget('https://api.brevo.com/v3/senders', h)]);
+    const plan = Array.isArray(acc.j.plan) ? acc.j.plan.map(p => ({ type: String(p.type || '').slice(0, 20), credits: Number(p.credits) })) : [];
+    const list = Array.isArray(snd.j.senders) ? snd.j.senders : [];
+    const me = list.find(x => String(x.email || '').toLowerCase() === MAIL_FROM.email);
+    out.brevo = {
+      ok: acc.status === 200, status: acc.status, plan,
+      sender: { email: MAIL_FROM.email, found: !!me, active: !!(me && me.active), freeMailbox: /@(gmail|yahoo|hotmail|outlook|live|icloud)\./i.test(MAIL_FROM.email) },
+    };
+  })());
+  tasks.push((async () => {
+    const t = await getAdminToken(env).catch(() => null);
+    if (!t) { out.firebase = { ok: false, why: 'no_token' }; return; }
+    let r;
+    try {
+      r = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${pid(env)}/accounts:sendOobCode`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}`, 'X-Goog-User-Project': pid(env) },
+        body: JSON.stringify({ requestType: 'PASSWORD_RESET', email: ADMIN_EMAIL, returnOobLink: true }),   // returnOobLink: the code is made but nothing is e-mailed and nothing is shown
+      });
+    } catch (e) { out.firebase = { ok: false, why: 'network' }; return; }
+    const j = await r.json().catch(() => ({}));
+    out.firebase = { ok: r.ok && !!j.oobLink, status: r.status, why: r.ok ? '' : String((j.error && (j.error.message || j.error.status)) || r.status).slice(0, 100) };
+  })());
+  tasks.push((async () => {
+    try {
+      const [subs, last, key] = await Promise.all([pushSubs(env), fsGet(env, 'admin_push/_last'), fsGet(env, 'admin_push/_vapid')]);
+      out.push = { devices: subs.length, key: key.exists && !!key.data.d, last: last.exists ? { at: Number(last.data.at) || 0, kind: String(last.data.kind || ''), devices: Number(last.data.devices) || 0, sent: Number(last.data.sent) || 0, codes: String(last.data.codes || '') } : null };
+    } catch (e) { out.push = { error: true }; }
+  })());
+  tasks.push((async () => {
+    try {
+      const l = await fsGet(env, 'mail_log/recent');
+      out.mail = (l.exists && Array.isArray(l.data.items) ? l.data.items : []).slice(0, 15).map(x => ({ t: Number(x.t) || 0, k: String(x.k || ''), ok: !!x.ok, s: Number(x.s) || 0, e: String(x.e || ''), to: String(x.to || '') }));
+    } catch (e) { out.mail = []; }
+  })());
+  await Promise.all(tasks);
+  return json({ ok: true, ...out }, 200, cors);
 }
 
 /* ═══════════════════════════════════════
@@ -1293,7 +1365,7 @@ async function retDeliver(env, origin, ret, uid, kind, c, extraFields = {}) {
   if (mailWanted && env.BREVO_API_KEY && unsubSecret(env)) {
     if (!(await dHit(env, 'mkt_' + dzDay(), ret.perDay, 36 * 3600))) {
       const link = await mktLink(env, origin, uid);
-      const r = await sendBrevo(env, { to: String(u0.email).toLowerCase(), subject: copy.subject, html: buildRetentionEmail(copy, link), text: buildRetentionText(copy, link),
+      const r = await sendBrevo(env, { kind: 'retention', to: String(u0.email).toLowerCase(), subject: copy.subject, html: buildRetentionEmail(copy, link), text: buildRetentionText(copy, link),
         headers: { 'List-Unsubscribe': `<${link}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } });
       mailed = r.ok;
     }
@@ -1464,8 +1536,14 @@ async function handleNewsletter(request, env, cors) {
   const body = await readJson(request, 1024);
   const email = cleanText(body && body.email, 254).toLowerCase();
   if (!RE_EMAIL.test(email)) return json({ error: 'Invalid email' }, 400, cors);
-  const id = (await sha256Hex(email)).slice(0, 40);
-  await fsCommit(env, [fsWrite(env, `newsletter/${id}`, { fields: { email, date: dzDate() }, transforms: { serverTime: ['ts'] }, precondition: { exists: false } })]);   // already subscribed = silently fine
+  const id = (await sha256Hex(email)).slice(0, 40), canon = canonEmail(email), cid = (await sha256Hex(canon)).slice(0, 40);
+  // the same inbox is never listed twice: an existing document under either id (the address as typed, or its canonical form) is enough
+  const [byId, byCanon] = await Promise.all([
+    Promise.all([id, cid].filter((x, i, a) => a.indexOf(x) === i).map(x => fsGet(env, `newsletter/${x}`))),
+    fsQuery(env, 'newsletter', { filters: [['canon', 'EQUAL', canon]], limit: 1 }).catch(() => []),
+  ]);
+  if (byId.some(h => h.exists) || byCanon.length) return json({ ok: true }, 200, cors);
+  await fsCommit(env, [fsWrite(env, `newsletter/${id}`, { fields: { email, canon, date: dzDate() }, transforms: { serverTime: ['ts'] }, precondition: { exists: false } })]);
   return json({ ok: true }, 200, cors);
 }
 
@@ -1539,26 +1617,72 @@ async function handleUnsubscribe(request, env) {
 
 // Owner-only. mode: preview (returns the HTML, sends nothing) · test (one e-mail to the owner) · send (to subscribers, in chunks).
 function nlClean(s, max) { return cleanText(s, max).replace(/\{\{|\}\}|\{%|%\}/g, ''); }
+/* The button's address: what the owner typed → a safe https URL, or '' (never a script, never "http:", never markup). "shop.dz/x" and "www.a.com" are completed with https://;
+   spaces, quotes, angle brackets and non-ASCII letters are percent-encoded by the URL parser, so the href cannot break out of its attribute. */
+function nlUrl(raw) {
+  let u = String(raw == null ? '' : raw).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 600);
+  if (!u || /\s/.test(u.split(/[/?#]/)[0].replace(/^https?:$/i, ''))) return '';   // a space inside the site name is a typo, not something to guess at
+  if (/^(javascript|data|vbscript|file|blob|about|mailto|tel):/i.test(u)) return '';
+  if (/^http:\/\//i.test(u)) u = 'https://' + u.slice(7);
+  else if (!/^https:\/\//i.test(u)) u = 'https://' + u.replace(/^\/+/, '');
+  let h;
+  try { const x = new URL(u); if (x.protocol !== 'https:' || x.username || x.password || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(x.hostname)) return ''; h = x.href; } catch { return ''; }
+  h = h.replace(/'/g, '%27').replace(/"/g, '%22').replace(/</g, '%3C').replace(/>/g, '%3E').replace(/\\/g, '%5C');
+  return h.length <= 500 ? h : '';
+}
 function nlBody(s) {
   return String(s == null ? '' : s).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f‎‏‪-‮]/g, '')
     .replace(/\{\{|\}\}|\{%|%\}/g, '').split('\n').map(l => l.replace(/[ \t]+$/g, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, NL.bodyMax);
 }
 async function sendNewsletterBatch(env, mail, recipients) {
-  if (!env.BREVO_API_KEY) return { ok: false, why: 'Email not configured' };
   const versions = recipients.map(r => ({ to: [{ email: r.email }], params: { unsub: r.link } }));
-  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sender: { name: 'Glitch Q', email: 'glitchq1q@gmail.com' }, subject: mail.subject,
-      htmlContent: buildNewsletterEmail({ ...mail, unsubUrl: '{{params.unsub}}' }), textContent: buildNewsletterText({ ...mail, unsubUrl: '{{params.unsub}}' }),
-      messageVersions: versions, tags: ['newsletter'] }),
-  });
-  if (!res.ok) {
-    const eb = await res.json().catch(() => ({}));
-    console.error('NL_BREVO_ERROR status=' + res.status + ' body=' + JSON.stringify(eb));
-    return { ok: false, why: res.status === 402 || res.status === 429 || /limit|quota|credit/i.test(JSON.stringify(eb)) ? 'Email sending limit reached' : 'Email provider refused the message' };
+  const r = await brevoSend(env, 'newsletter', {
+    subject: mail.subject,
+    htmlContent: buildNewsletterEmail({ ...mail, unsubUrl: '{{params.unsub}}' }), textContent: buildNewsletterText({ ...mail, unsubUrl: '{{params.unsub}}' }),
+    messageVersions: versions, tags: ['newsletter'],
+  }, recipients.length + ' recipients');
+  return r.ok ? { ok: true } : { ok: false, why: r.why };
+}
+/* One person, one row. Rows are grouped by the inbox they really reach (canonEmail); the keeper is the one whose id is sha256(address as stored)
+   — the id every unsubscribe link in circulation was made from — else the oldest. The others are deleted; a keeper with a stray id is rewritten
+   under the proper id (unsubscribe links are made from the id, so they must be the ones the Worker can recompute). Returns the tidy rows. */
+async function tidyNewsletter(env, rows, apply = true) {
+  const groups = new Map(), junk = [];
+  for (const r of rows) {
+    const em = String((r.data && r.data.email) || '').trim().toLowerCase();
+    if (!RE_EMAIL.test(em)) { junk.push(r); continue; }
+    const k = canonEmail(em);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({ ...r, em });
   }
-  return { ok: true };
+  const keep = [], writes = [];
+  for (const [k, list] of groups) {
+    const ids = await Promise.all(list.map(async x => (await sha256Hex(x.em)).slice(0, 40)));
+    let bi = list.findIndex((x, i) => x.id === ids[i]);
+    if (bi < 0) bi = 0;
+    const best = list[bi];
+    const wantId = ids[bi];
+    const sent = list.map(x => x.data.lastCampaign).filter(Boolean);
+    const merged = { ...best.data, email: best.em, canon: k, ...(sent.length && !best.data.lastCampaign ? { lastCampaign: sent[0] } : {}) };
+    if (best.id !== wantId) {
+      keep.push({ id: wantId, data: merged });
+      writes.push(fsWrite(env, `newsletter/${wantId}`, { fields: { email: merged.email, canon: k, date: String(merged.date || dzDate()), ...(merged.lastCampaign ? { lastCampaign: merged.lastCampaign } : {}) }, transforms: { serverTime: ['ts'] } }));
+      writes.push(fsWrite(env, `newsletter/${best.id}`, { delete: true }));
+    } else {
+      keep.push({ id: best.id, data: merged });
+      if (best.data.canon !== k || (merged.lastCampaign && !best.data.lastCampaign)) writes.push(fsWrite(env, `newsletter/${best.id}`, { fields: { canon: k, ...(merged.lastCampaign && !best.data.lastCampaign ? { lastCampaign: merged.lastCampaign } : {}) }, precondition: { exists: true } }));
+    }
+    list.forEach((x, i) => { if (i !== bi && x.id !== wantId) writes.push(fsWrite(env, `newsletter/${x.id}`, { delete: true })); });
+  }
+  junk.forEach(x => writes.push(fsWrite(env, `newsletter/${x.id}`, { delete: true })));
+  if (apply && writes.length) {
+    for (let i = 0; i < writes.length; i += 200) {
+      const w = await fsCommit(env, writes.slice(i, i + 200));
+      if (!w.ok) console.error('NL_TIDY_FAILED');
+    }
+  }
+  const removed = rows.length - keep.length;
+  return { rows: keep, removed, changed: writes.length };
 }
 async function handleAdminNewsletter(request, env, cors) {
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
@@ -1568,15 +1692,22 @@ async function handleAdminNewsletter(request, env, cors) {
   if (a.err) return a.err;
   if (!isAdminClaims(a.claims, env)) return json({ error: 'Forbidden' }, 403, cors);
   const mode = String(body.mode || '');
-  if (!['preview', 'test', 'send'].includes(mode)) return json({ error: 'Bad mode' }, 400, cors);
+  if (!['preview', 'test', 'send', 'clean'].includes(mode)) return json({ error: 'Bad mode' }, 400, cors);
 
-  const mail = { subject: nlClean(body.subject, NL.subjMax), preheader: nlClean(body.preheader, NL.preMax), text: nlBody(body.body), ctaLabel: nlClean(body.ctaLabel, NL.labelMax), ctaUrl: String(body.ctaUrl || '').trim() };
+  if (mode === 'clean') {
+    if (hit('nlclean', 10, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+    const rows = await fsQuery(env, 'newsletter', { limit: 5000 });
+    const t = await tidyNewsletter(env, rows, true);
+    return json({ ok: true, before: rows.length, after: t.rows.length, removed: t.removed }, 200, cors);
+  }
+  const mail = { subject: nlClean(body.subject, NL.subjMax), preheader: nlClean(body.preheader, NL.preMax), text: nlBody(body.body), ctaLabel: nlClean(body.ctaLabel, NL.labelMax), ctaUrl: nlUrl(body.ctaUrl) };
   if (mail.subject.length < 3) return json({ error: 'Subject required' }, 400, cors);
   if (mail.text.length < 10) return json({ error: 'Message is too short' }, 400, cors);
-  if (mail.ctaUrl || mail.ctaLabel) {
-    if (!mail.ctaLabel || !/^https:\/\/[^\s"'<>\\]{4,500}$/i.test(mail.ctaUrl)) return json({ error: 'The button needs a label and an https link' }, 400, cors);
+  if (String(body.ctaUrl || '').trim() || mail.ctaLabel) {
+    if (!mail.ctaLabel) return json({ error: 'The button needs a label' }, 400, cors);
+    if (!mail.ctaUrl) return json({ error: 'The button link is not valid' }, 400, cors);
   }
-  if (mode === 'preview') return json({ ok: true, html: buildNewsletterEmail({ ...mail, unsubUrl: '#' }) }, 200, cors);
+  if (mode === 'preview') return json({ ok: true, html: mailScheme(buildNewsletterEmail({ ...mail, unsubUrl: '#' }), ['light', 'dark'].includes(body.scheme) ? body.scheme : 'dark') }, 200, cors);
   if (!unsubSecret(env)) return json({ error: 'Email not configured' }, 503, cors);
   const origin = new URL(request.url).origin;
 
@@ -1595,8 +1726,8 @@ async function handleAdminNewsletter(request, env, cors) {
   const campaign = String(body.campaign || '');
   if (!/^[A-Za-z0-9]{6,40}$/.test(campaign)) return json({ error: 'Campaign id required' }, 400, cors);
   const max = Math.min(NL.sendCap, Math.max(1, Math.floor(Number(body.max)) || NL.sendDefault));
-  const rows = await fsQuery(env, 'newsletter', { limit: 5000 });
-  const valid = rows.filter(r => RE_NL_ID.test(r.id) && RE_EMAIL.test(String(r.data.email || '')));
+  const rows0 = await fsQuery(env, 'newsletter', { limit: 5000 });
+  const valid = (await tidyNewsletter(env, rows0, true)).rows.filter(r => RE_NL_ID.test(r.id) && RE_EMAIL.test(String(r.data.email || '')));   // one person = one mail, whatever the list held
   const todo = valid.filter(r => r.data.lastCampaign !== campaign);
   const pick = todo.slice(0, max);
   let sent = 0;
@@ -1901,19 +2032,39 @@ function maskEmail(e) {
   const [u, d] = String(e).split('@');
   return (u.length <= 2 ? u[0] + '*' : u.slice(0, 2) + '***') + '@' + d;
 }
-async function sendBrevo(env, { to, subject, html, text, headers }) {
-  if (!env.BREVO_API_KEY) return { ok: false, why: 'Email not configured' };
-  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sender: { name: 'Glitch Q', email: 'glitchq1q@gmail.com' }, to: [{ email: to }], subject, htmlContent: html, textContent: text, ...(headers ? { headers } : {}) }),
-  });
+const WORKER_V = 19;
+const MAIL_FROM = { name: 'Glitch Q', email: 'glitchq1q@gmail.com' };
+// A rolling record of the last 40 mails (mail_log/recent — owner/Worker only by the catch-all rule): kind, ok, Brevo's status, a short reason,
+// a MASKED address. It is what the owner reads in the panel's "System check" when "the mail did not arrive". Best effort: never throws.
+async function mailLog(env, kind, ok, status, why, to) {
+  try {
+    await fsUpdate(env, 'mail_log/recent', cur => {
+      const items = cur.exists && Array.isArray(cur.data.items) ? cur.data.items : [];
+      items.unshift({ t: Date.now(), k: String(kind || 'mail').slice(0, 16), ok: !!ok, s: Number(status) || 0, e: String(why || '').slice(0, 140), to: String(to || '').slice(0, 60) });
+      return { fields: { items: items.slice(0, 40) } };
+    }, 3);
+  } catch (e) { console.error('MAILLOG_FAIL ' + e.message); }
+}
+// → { ok, status, why, detail } — `why` is the short code the callers return, `detail` is Brevo's own reason (logged, shown to the owner only)
+async function brevoSend(env, kind, payload, who) {
+  if (!env.BREVO_API_KEY) { await mailLog(env, kind, false, 0, 'BREVO_API_KEY missing', who); return { ok: false, status: 0, why: 'Email not configured', detail: 'BREVO_API_KEY missing' }; }
+  let res, eb = {};
+  try {
+    res = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ sender: MAIL_FROM, ...payload }) });
+    if (!res.ok) eb = await res.json().catch(() => ({}));
+  } catch (e) { await mailLog(env, kind, false, 0, 'network: ' + e.message, who); return { ok: false, status: 0, why: 'Email provider refused the message', detail: 'network' }; }
   if (!res.ok) {
-    const eb = await res.json().catch(() => ({}));
-    console.error('CODE_BREVO_ERROR status=' + res.status + ' body=' + JSON.stringify(eb));
-    return { ok: false, why: 'Email provider refused the message' };
+    const detail = String((eb && (eb.message || eb.code)) || res.status).slice(0, 140);
+    console.error('BREVO_ERROR kind=' + kind + ' status=' + res.status + ' body=' + JSON.stringify(eb));
+    await mailLog(env, kind, false, res.status, detail, who);
+    const quota = res.status === 402 || res.status === 429 || /limit|quota|credit/i.test(JSON.stringify(eb));
+    return { ok: false, status: res.status, why: quota ? 'Email sending limit reached' : 'Email provider refused the message', detail };
   }
-  return { ok: true };
+  await mailLog(env, kind, true, res.status, '', who);
+  return { ok: true, status: res.status };
+}
+async function sendBrevo(env, { to, subject, html, text, headers, kind }) {
+  return brevoSend(env, kind || 'mail', { to: [{ email: to }], subject, htmlContent: html, textContent: text, ...(headers ? { headers } : {}) }, maskEmail(to));
 }
 const MAX_CODES_PER_MAIL = 20;
 async function handleAdminSendCode(request, env, cors) {
@@ -1960,6 +2111,7 @@ async function handleAdminSendCode(request, env, cors) {
   if (!to) return json({ error: 'No email address for this customer' }, 422, cors);
 
   const sent = await sendBrevo(env, {
+    kind: 'code',
     to,
     subject: codes.length > 1 ? `طلبك جاهز — أكوادك (${codes.length}) | Glitch Q` : 'طلبك جاهز — الكود الخاص بك | Glitch Q',
     html: buildCodeEmail({ product, code, codes, note, orderId, validity: codeValidity(until) }),
@@ -2315,7 +2467,7 @@ async function reserveNotifMail(env, want) {
 }
 function buildNotifEmail({ title, lines, name }) {
   const t = MAIL_TONE.crimson;
-  const hello = name ? `<p dir="rtl" style="margin:0 0 14px;${MB}font-size:15px;line-height:1.9;color:${MC.p};">أهلاً <strong style="color:#FFFFFF;"><span dir="auto" style="unicode-bidi:isolate;">${escHtml(name)}</span></strong>،</p>` : '';
+  const hello = name ? `<p dir="rtl" style="margin:0 0 14px;${MB}font-size:15px;line-height:1.9;color:${MC.p};">أهلاً <strong style="color:#FDFDFF;"><span dir="auto" style="unicode-bidi:isolate;">${escHtml(name)}</span></strong>،</p>` : '';
   const body = [
     mH1(`<span dir="auto" style="unicode-bidi:isolate;">${escHtml(title)}</span>`),
     hello,
@@ -2360,7 +2512,7 @@ async function handleAdminNotifyEmail(request, env, cors) {
     const to = u.exists && RE_EMAIL.test(String(u.data.email || '').trim()) ? String(u.data.email).trim().toLowerCase() : '';
     if (!to) { noEmail++; continue; }
     const name = cleanText(u.data.firstName || '', 40);
-    const r = await sendBrevo(env, { to, subject: `${title} | Glitch Q`, html: buildNotifEmail({ title, lines, name }), text: buildNotifText({ title, lines, name }) });
+    const r = await sendBrevo(env, { kind: 'notice', to, subject: `${title} | Glitch Q`, html: buildNotifEmail({ title, lines, name }), text: buildNotifText({ title, lines, name }) });
     if (r.ok) sent++; else failed++;
   }
   return json({ ok: true, sent, failed, noEmail, limited: uids.length - go.length, left: budget.left }, 200, cors);
@@ -2420,7 +2572,7 @@ async function handleResetPassword(request, env, cors) {
   let resetLink;
   try {
     const adminToken = await getAdminToken(env);
-    if (!adminToken) return json({ ok: true }, 200, cors);
+    if (!adminToken) { await mailLog(env, 'reset', false, 0, 'no Google access token (FIREBASE_SERVICE_ACCOUNT?)', maskEmail(email)); return json({ ok: true }, 200, cors); }
 
     const fbRes = await fetch(
       `https://identitytoolkit.googleapis.com/v1/projects/glitch-q/accounts:sendOobCode`,
@@ -2443,6 +2595,9 @@ async function handleResetPassword(request, env, cors) {
     console.log('OOB_RESPONSE status=' + fbRes.status + ' keys=' + Object.keys(fbData).join(',') + ' hasLink=' + !!fbData.oobLink);
     if (!fbRes.ok || !fbData.oobLink) {
       console.error('OOB_ERROR status=' + fbRes.status + ' body=' + JSON.stringify(fbData));
+      const fe = String((fbData && fbData.error && (fbData.error.message || fbData.error.status)) || fbRes.status).slice(0, 100);
+      // an address that has no account is normal and must stay invisible to the caller; anything else is a setup problem the owner has to see
+      await mailLog(env, 'reset', false, fbRes.status, /EMAIL_NOT_FOUND|USER_NOT_FOUND/.test(fe) ? 'no account for this address' : 'firebase: ' + fe, maskEmail(email));
       return json({ ok: true }, 200, cors);
     }
 
@@ -2464,33 +2619,8 @@ async function handleResetPassword(request, env, cors) {
   const emailHtml = buildResetEmail(resetLink);
   const emailText = buildResetText(resetLink);
 
-  // Send via Brevo (Sendinblue) Transactional Email API
-  try {
-    const brevoKey = env.BREVO_API_KEY;
-    if (!brevoKey) throw new Error('BREVO_API_KEY not set');
-    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'api-key': brevoKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        sender: { name: 'Glitch Q', email: 'glitchq1q@gmail.com' },
-        to: [{ email }],
-        subject: 'إعادة تعيين كلمة المرور | Glitch Q',
-        htmlContent: emailHtml,
-        textContent: emailText,
-      }),
-    });
-    const brevoBody = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      console.error('BREVO_ERROR status=' + res.status + ' body=' + JSON.stringify(brevoBody));
-    } else {
-      console.log('BREVO_OK messageId=' + (brevoBody.messageId || 'unknown'));
-    }
-  } catch (e) {
-    console.error('Brevo send error:', e.message);
-  }
+  // Send via Brevo — the shared sender logs the outcome (kind "reset") so a refused mail is visible to the owner
+  await sendBrevo(env, { kind: 'reset', to: email, subject: 'إعادة تعيين كلمة المرور | Glitch Q', html: emailHtml, text: emailText });
 
   return json({ ok: true }, 200, cors);
 }
@@ -2540,6 +2670,7 @@ async function handleSendVerification(request, env, cors) {
 
   const firstName = String(claims.name || '').trim().split(/\s+/)[0];
   const sent = await sendBrevo(env, {
+    kind: 'verify',
     to: email,
     subject: 'فعّل حسابك | Glitch Q',
     html: buildVerifyEmail(verifyLink, firstName),
@@ -2693,22 +2824,8 @@ async function handleLoginAlert(request, env, cors) {
   try { when = new Date().toLocaleString('ar-DZ', { timeZone: 'Africa/Algiers', dateStyle: 'medium', timeStyle: 'short' }) + ' (توقيت الجزائر)'; }
   catch { when = new Date().toISOString(); }
 
-  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: { 'api-key': brevoKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      sender: { name: 'Glitch Q', email: 'glitchq1q@gmail.com' },
-      to: [{ email }],
-      subject: 'تنبيه أمني: تسجيل دخول جديد إلى حسابك | Glitch Q',
-      htmlContent: buildLoginAlertEmail({ device, place, when }),
-      textContent: buildLoginAlertText({ device, place, when }),
-    }),
-  });
-  if (!res.ok) {
-    const eb = await res.json().catch(() => ({}));
-    console.error('ALERT_BREVO_ERROR status=' + res.status + ' body=' + JSON.stringify(eb));
-    return json({ error: 'Email failed' }, 502, cors);
-  }
+  const sent = await sendBrevo(env, { kind: 'alert', to: email, subject: 'تنبيه أمني: تسجيل دخول جديد إلى حسابك | Glitch Q', html: buildLoginAlertEmail({ device, place, when }), text: buildLoginAlertText({ device, place, when }) });
+  if (!sent.ok) return json({ error: 'Email failed' }, 502, cors);
   return json({ ok: true, sent: true }, 200, cors);
 }
 
@@ -2929,6 +3046,38 @@ const MAIL_TONE = {
   red:     { ink: '#FF8A96', tint: '#2A1015', line: '#5A2230' },
 };
 
+/* LIGHT THEME. The letters are dark-native (the store's identity) and stay so in every app that cannot tell light from dark (Gmail, Outlook desktop…).
+   Apps that can (Apple Mail, iOS Mail, Outlook for Mac/iOS/Android, Samsung Mail, Thunderbird…) switch to the light variant when the reader is in light
+   mode: same layout, same crimson, a soft off-white page, a white card, and the dark brand banner kept on top. The rules match the INLINE colours
+   (attribute selectors), so one block themes every template and a new template needs nothing extra. Markers let the panel preview either theme. */
+const MAIL_LIGHT_CSS = `  /*LIGHT*/@media (prefers-color-scheme: light){
+    body,[bgcolor="#050507"],[style*="background-color:#050507"]{background-color:#ECEEF4!important}
+    [bgcolor="#0F0F14"],[style*="background-color:#0F0F14"]{background-color:#FFFFFF!important}
+    [bgcolor="#16161D"],[style*="background-color:#16161D"],[bgcolor="#08080B"],[style*="background-color:#08080B"],.m-ftr{background-color:#F5F6FA!important}
+    [bgcolor="#240A10"],[style*="background-color:#240A10"],[bgcolor="#2A1015"],[style*="background-color:#2A1015"]{background-color:#FFF0F2!important}
+    [bgcolor="#0C221A"],[style*="background-color:#0C221A"]{background-color:#E9F8F1!important}
+    [bgcolor="#241B09"],[style*="background-color:#241B09"]{background-color:#FFF6E0!important}
+    [style*="background-color:#24242E"]{background-color:#DDE0EA!important}
+    [style*=";color:#F4F4F7"],[style^="color:#F4F4F7"],[style*=";color:#FDFDFF"],[style^="color:#FDFDFF"]{color:#15151C!important}
+    [style*=";color:#C9C9D6"],[style^="color:#C9C9D6"]{color:#3A3C4C!important}
+    [style*=";color:#9A9AA8"],[style^="color:#9A9AA8"]{color:#6A6D80!important}
+    [style*=";color:#FF8A98"],[style*=";color:#FF8A96"]{color:#B3122E!important}
+    [style*=";color:#4BE0A5"]{color:#0E7A52!important}
+    [style*=";color:#F4B63E"]{color:#8A5A00!important}
+    [style*="solid #24242E"],[style*="dashed #34343F"],[style*="solid #34343F"]{border-color:#DDE0EA!important}
+    [style*="solid #5A1623"],[style*="solid #5A2230"]{border-color:#F2BEC6!important}
+    [style*="solid #1B4A39"]{border-color:#B9E4D0!important}
+    [style*="solid #5A4518"]{border-color:#EBD79B!important}
+    .m-ftr{border-top-color:#DDE0EA!important}
+  }/*ENDLIGHT*/`;
+
+// the panel's preview can show either theme regardless of the owner's own screen: 'light' = the rules always apply, 'dark' = they are removed
+function mailScheme(html, scheme) {
+  if (scheme === 'light') return html.replace('/*LIGHT*/@media (prefers-color-scheme: light){', '@media all{');
+  if (scheme === 'dark') return html.replace(/\/\*LIGHT\*\/[\s\S]*?\/\*ENDLIGHT\*\//, '').replace('content="dark light"', 'content="dark"');
+  return html;
+}
+
 // ── small building blocks (all take trusted html) ────────────────────────
 const MB = `font-family:${MAIL_FONT};direction:rtl;text-align:right;`;            // every text block starts from this
 const lat = (s) => `<span dir="ltr" style="unicode-bidi:isolate;">${s}</span>`;     // a Latin word inside Arabic text
@@ -2990,13 +3139,13 @@ function mailShell({ tone, label, title, preheader, body, note, extraFoot = '' }
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">
-<meta name="supported-color-schemes" content="dark">
+<meta name="color-scheme" content="dark light">
+<meta name="supported-color-schemes" content="dark light">
 <meta name="x-apple-disable-message-reformatting">
 <meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no">
 <title>${escHtml(title)}</title>
 <style>
-  :root{color-scheme:dark;supported-color-schemes:dark}
+  :root{color-scheme:dark light;supported-color-schemes:dark light}
   body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}
   a{text-decoration:none}
   a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important;font-size:inherit!important;font-family:inherit!important;font-weight:inherit!important;line-height:inherit!important}
@@ -3011,6 +3160,7 @@ function mailShell({ tone, label, title, preheader, body, note, extraFoot = '' }
     .cd16{font-size:16px!important;letter-spacing:1px!important}
     .tk{padding-left:22px!important;padding-right:22px!important}
   }
+${MAIL_LIGHT_CSS}
 </style>
 </head>
 <body dir="rtl" bgcolor="${MC.page}" style="margin:0;padding:0;background-color:${MC.page};direction:rtl;">
@@ -3042,7 +3192,7 @@ ${body}
     </td></tr>
 
     <!-- Footer -->
-    <tr><td dir="rtl" class="px" bgcolor="${MC.plate}" style="background-color:${MC.plate};border-top:1px solid ${MC.line};padding:22px 20px 26px;${MB}">
+    <tr><td dir="rtl" class="px m-ftr" bgcolor="${MC.plate}" style="background-color:${MC.plate};border-top:1px solid ${MC.line};padding:22px 20px 26px;${MB}">
       <p dir="rtl" style="margin:0 0 12px;${MB}font-size:12.5px;line-height:1.8;color:${MC.dim};">${note}</p>
       ${extraFoot}
       <p dir="rtl" style="margin:0;${MB}font-size:11.5px;line-height:1.9;color:${MC.dim};"><span dir="ltr" style="unicode-bidi:isolate;font-family:Arial,Helvetica,sans-serif;font-weight:800;letter-spacing:2px;color:${MC.h};">GLITCH Q</span><br>متجر بطاقات ${lat('PlayStation')} في الجزائر<br>رسالة تلقائية، يرجى عدم الرد عليها &middot; &copy; ${year}</p>
@@ -3076,7 +3226,7 @@ function buildResetEmail(resetLink) {
     mGap(22),
     `<p dir="rtl" style="margin:0 0 4px;${MB}font-size:15px;line-height:1.8;font-weight:800;color:${MC.h};">لم تطلب هذا؟</p>`,
     mP('تجاهل الرسالة؛ كلمة مرورك لن تتغير ولن يحدث شيء في حسابك. وإن وصلتك رسائل كهذه باستمرار فغيّر كلمة مرور بريدك الإلكتروني.', 'font-size:14px;'),
-    mP('<strong style="color:#FFFFFF;">لن نطلب منك كلمة المرور أبداً</strong> — لا عبر الإيميل ولا واتساب ولا أي رسالة أخرى.', 'font-size:14px;'),
+    mP('<strong style="color:#FDFDFF;">لن نطلب منك كلمة المرور أبداً</strong> — لا عبر الإيميل ولا واتساب ولا أي رسالة أخرى.', 'font-size:14px;'),
   ].join('\n');
   return mailShell({
     tone: 'crimson',
@@ -3115,7 +3265,7 @@ function buildVerifyEmail(verifyLink, firstName) {
   const name = mailName(firstName);
   const body = [
     mH1('فعّل حسابك'),
-    mP(`${name ? `أهلاً <strong style="color:#FFFFFF;"><span dir="auto" style="unicode-bidi:isolate;">${escHtml(name)}</span></strong>، ` : ''}شكراً لتسجيلك في متجر ${lat('Glitch Q')}. اضغط الزر أدناه لتأكيد بريدك الإلكتروني وتفعيل حسابك.`),
+    mP(`${name ? `أهلاً <strong style="color:#FDFDFF;"><span dir="auto" style="unicode-bidi:isolate;">${escHtml(name)}</span></strong>، ` : ''}شكراً لتسجيلك في متجر ${lat('Glitch Q')}. اضغط الزر أدناه لتأكيد بريدك الإلكتروني وتفعيل حسابك.`),
     mButton(link, 'تفعيل الحساب', t),
     mGap(26),
     `<p dir="rtl" style="margin:0 0 14px;${MB}font-size:16px;line-height:1.6;font-weight:800;color:${MC.h};">ماذا بعد الضغط؟</p>`,
@@ -3132,7 +3282,7 @@ function buildVerifyEmail(verifyLink, firstName) {
     mGap(22),
     `<p dir="rtl" style="margin:0 0 4px;${MB}font-size:15px;line-height:1.8;font-weight:800;color:${MC.h};">لم تنشئ حساباً؟</p>`,
     mP('تجاهل الرسالة؛ لن يُفعَّل أي حساب ولن يحدث شيء. الرابط يعمل مرة واحدة، وصلاحيته محدودة.', 'font-size:14px;'),
-    mP('<strong style="color:#FFFFFF;">لن نطلب منك كلمة المرور أبداً</strong> — لا عبر الإيميل ولا واتساب ولا أي رسالة أخرى.', 'font-size:14px;'),
+    mP('<strong style="color:#FDFDFF;">لن نطلب منك كلمة المرور أبداً</strong> — لا عبر الإيميل ولا واتساب ولا أي رسالة أخرى.', 'font-size:14px;'),
   ].join('\n');
   return mailShell({
     tone: 'crimson',
@@ -3214,7 +3364,7 @@ function buildCodeEmail({ product, code, codes, note, orderId, validity }) {
           <td dir="rtl" width="64" valign="middle" style="width:64px;">
             <table role="presentation" width="56" cellpadding="0" cellspacing="0" border="0" bgcolor="${MC.page}" style="width:56px;background-color:${MC.page};border:1px solid ${vt.line};border-radius:10px;border-collapse:separate;"><tr><td align="center" style="padding:7px 0 8px;font-family:${MAIL_FONT};">
               <div style="font-size:11px;line-height:1.4;font-weight:700;color:${vt.ink};">${escHtml(v.monthName)}</div>
-              <div style="font-size:24px;line-height:1.15;font-weight:800;color:#FFFFFF;">${v.lastDay}</div>
+              <div style="font-size:24px;line-height:1.15;font-weight:800;color:#FDFDFF;">${v.lastDay}</div>
             </td></tr></table>
           </td>
           <td dir="rtl" valign="middle" style="padding-right:4px;${MB}">
@@ -3237,8 +3387,8 @@ function buildCodeEmail({ product, code, codes, note, orderId, validity }) {
     mGap(26),
     `<p dir="rtl" style="margin:0 0 14px;${MB}font-size:16px;line-height:1.6;font-weight:800;color:${MC.h};">طريقة التفعيل على ${lat('PlayStation')}</p>`,
     mSteps([
-      `افتح <strong style="color:#FFFFFF;">${lat('PlayStation Store')}</strong> من جهازك أو من المتصفح.`,
-      `اختر <strong style="color:#FFFFFF;">«استرداد الرموز»</strong> ${lat('(Redeem Codes)')}`,
+      `افتح <strong style="color:#FDFDFF;">${lat('PlayStation Store')}</strong> من جهازك أو من المتصفح.`,
+      `اختر <strong style="color:#FDFDFF;">«استرداد الرموز»</strong> ${lat('(Redeem Codes)')}`,
       many ? 'أدخل أحد الأكواد أعلاه ثم أكّد، وكرّر الخطوات لكل كود على حدة.' : 'أدخل الكود أعلاه ثم أكّد.',
     ], t),
     mGap(6),
@@ -3303,8 +3453,8 @@ function buildLoginAlertEmail({ device, place, when }) {
     mBox(`<div dir="rtl" style="font-size:15px;line-height:1.8;font-weight:800;color:${MC.h};">كنت أنت؟</div><div dir="rtl" style="font-size:14px;line-height:1.9;color:${MC.p};">لا تحتاج لأي إجراء.</div>`),
     mGap(12),
     mTintBox(red, `<div dir="rtl" style="${MB}font-size:15px;line-height:1.8;font-weight:800;color:${red.ink};margin-bottom:12px;">لم تكن أنت؟ تحرّك الآن</div>${mSteps([
-      'افتح حسابك ← <strong style="color:#FFFFFF;">إعدادات الحساب</strong> وغيّر كلمة المرور.',
-      'اضغط <strong style="color:#FFFFFF;">«تسجيل الخروج من كل الأجهزة»</strong>.',
+      'افتح حسابك ← <strong style="color:#FDFDFF;">إعدادات الحساب</strong> وغيّر كلمة المرور.',
+      'اضغط <strong style="color:#FDFDFF;">«تسجيل الخروج من كل الأجهزة»</strong>.',
       'إن كنت تستخدم كلمة المرور نفسها في مكان آخر، فغيّرها هناك أيضاً.',
     ], red)}`),
     mGap(26),

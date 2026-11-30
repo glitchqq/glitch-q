@@ -84,7 +84,9 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (url.includes('accounts:delete')) { if (fs.failAuthDel) return J({ error: { message: fs.failAuthDel } }, fs.failAuthDel === 'USER_NOT_FOUND' ? 400 : 403); const lid = JSON.parse(init.body).localId; fs.authDel.push(lid); if (fs.authUsers) fs.authUsers = fs.authUsers.filter(u => u.localId !== lid); return J({}); }
   if (url.includes('accounts:update')) return J({});
-  if (url.includes('api.brevo.com')) { if (fs.failBrevo) return J({ message: 'no' }, 400); fs.brevo.push(JSON.parse(init.body)); return J({ messageId: 'm' }, 201); }
+  if (url.includes('api.brevo.com/v3/account')) return J({ plan: [{ type: 'free', creditsType: 'sendLimit', credits: 287 }] });
+  if (url.includes('api.brevo.com/v3/senders')) return J({ senders: fs.brevoSenders || [{ id: 1, name: 'Glitch Q', email: 'glitchq1q@gmail.com', active: true }] });
+  if (url.includes('api.brevo.com')) { if (fs.failBrevo) return J({ message: fs.failBrevoMsg || 'no', code: 'invalid_parameter' }, fs.failBrevoStatus || 400); fs.brevo.push(JSON.parse(init.body)); return J({ messageId: 'm' }, 201); }
   if (url.includes('api.telegram.org')) {
     if (fs.failTelegram) return J({ ok: false }, 500);
     const isPhoto = url.endsWith('/sendPhoto');
@@ -193,7 +195,7 @@ function seed() {
 
 /* ───────── access control basics ───────── */
 seed();
-let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v18', s === 200 && j.ok && j.v === 18, JSON.stringify(j));
+let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v19', s === 200 && j.ok && j.v === 19, JSON.stringify(j));
 [s] = await call('/health', null, { method: 'GET', origin: 'https://evil.example' }); ck('foreign Origin → 403', s === 403);
 [s] = await call('/health', null, { method: 'GET', origin: 'https://glitchqq.github.io.evil.com' }); ck('lookalike Origin (prefix attack) → 403', s === 403, s);
 [s] = await call('/health', null, { method: 'GET', origin: '' }); ck('no Origin → 403', s === 403, s);
@@ -537,7 +539,7 @@ seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'OFFX', type: 'fixe
 seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'FULL', type: 'fixed', value: 300, active: true, featured: true, maxUses: 2, usedCount: 2 }] });
 [s, j] = await call('/offer', null, { method: 'GET' }); ck('offer: featured but fully used → ok:false', j.ok === false, JSON.stringify(j));
 { const ip = '9.9.9.9'; let last = 0; for (let i = 0; i < 70; i++) [last] = await call('/offer', null, { method: 'GET', ip }); ck('offer: per-IP rate limit', last === 429, last); }
-[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v18', j.v === 18, JSON.stringify(j));
+[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v19', j.v === 19, JSON.stringify(j));
 
 /* ───────── reset-password limiter, maintenance/ticker ───────── */
 seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { text: 'hello' });
@@ -691,7 +693,11 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   [st] = await nlCall({ mode: 'preview', subject: 'x' }); ck('newsletter: too-short subject → 400', st === 400);
   [st] = await nlCall({ mode: 'preview', body: 'قصير' }); ck('newsletter: too-short body → 400', st === 400);
   [st] = await nlCall({ mode: 'preview', ctaUrl: 'javascript:alert(1)' }); ck('newsletter: a non-https button link is refused', st === 400);
-  [st] = await nlCall({ mode: 'preview', ctaUrl: 'http://x.com/a' }); ck('newsletter: an http button link is refused', st === 400);
+  [st, jj] = await nlCall({ mode: 'preview', ctaUrl: 'http://x.com/a' }); ck('newsletter: an http button link is upgraded to https (never sent as http)', st === 200 && /href="https:\/\/x\.com\/a"/.test(jj.html) && !/href="http:\/\//.test(jj.html));
+  [st, jj] = await nlCall({ mode: 'preview', ctaLabel: 'تسوّق', ctaUrl: 'glitchqq.github.io/glitch-q' }); ck('newsletter: a link typed without https:// still works (the usual reason a button "did nothing")', st === 200 && /href="https:\/\/glitchqq\.github\.io\/glitch-q"[^>]*>تسوّق/.test(jj.html), String(jj.html).slice(0, 80));
+  [st, jj] = await nlCall({ mode: 'preview', ctaLabel: 'x', ctaUrl: 'https://a.com/p?q="><script>alert(1)</script>' }); ck('newsletter: a hostile link cannot break out of the href attribute', st === 200 && !/<script>alert/.test(jj.html) && /href="https:\/\/a\.com\/p\?q=%22%3E%3Cscript%3E/.test(jj.html), String(jj.html).slice(0, 80));
+  [st, jj] = await nlCall({ mode: 'preview', ctaLabel: 'x', ctaUrl: 'not a site' }); ck('newsletter: a link that is not a web address is refused with its own message', st === 400 && jj.error === 'The button link is not valid', JSON.stringify(jj));
+  [st, jj] = await nlCall({ mode: 'preview', ctaLabel: '', ctaUrl: 'https://a.com' }); ck('newsletter: a link without a label says the LABEL is missing', st === 400 && jj.error === 'The button needs a label', JSON.stringify(jj));
   [st] = await nlCall({ mode: 'preview', ctaLabel: '', ctaUrl: 'https://x.com/a' }); ck('newsletter: a link without a label is refused', st === 400);
 
   // preview: HTML only, nothing leaves the Worker
@@ -763,6 +769,59 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   { let last; const ip = '9.9.9.9'; for (let i = 0; i < 32; i++) last = await raw(linkK.replace(/t=[a-f0-9]{32}/, 't=bad'), { ip }); ck('unsubscribe: per-IP limiter answers 429 after 30 tries', last[0] === 429); }
   r = await raw('/newsletter/subscribe', { method: 'POST' }); ck('other routes still demand an allowed Origin (only unsubscribe is exempt)', r[0] === 403);
   [st] = await call('/newsletter/subscribe', { email: 'leaver@x.com' }); ck('a person who unsubscribed can subscribe again', st === 200 && fs.docs.has('newsletter/' + idU));
+
+  /* round 15: one person, one row — Gmail dots / +tags are the same inbox; legacy rows with a random id are folded in; send mails each inbox ONCE */
+  seed();
+  const nlDocs = () => [...fs.docs.keys()].filter(k => k.startsWith('newsletter/'));
+  await call('/newsletter/subscribe', { email: 'dup.test@gmail.com' });
+  await call('/newsletter/subscribe', { email: 'duptest@gmail.com' });
+  await call('/newsletter/subscribe', { email: 'DUP.TEST+promo@gmail.com' });
+  ck('subscribe: the same Gmail inbox in 3 spellings is ONE subscriber', nlDocs().length === 1, nlDocs().length);
+  ck('subscribe: the row records the canonical inbox', nlDocs().length === 1 && get(nlDocs()[0]).canon === 'duptest@gmail.com');
+  seed();
+  const hId = await sub('twice@x.com');
+  put('newsletter/autoIdAAAAAAAAAAAAAA1', { email: 'Twice@X.com', date: '2026-10-01' });          // an old row written with a random id — the "same address twice" the owner saw
+  put('newsletter/legacyOnlyId0001', { email: 'only@x.com' });
+  put('newsletter/junkRowIdAAAAAAAA1', { email: 'nope' });
+  [st, jj] = await nlCall({ mode: 'clean' }, await tok('u1')); ck('clean list: an ordinary customer is refused', st === 403 && nlDocs().length === 4);
+  [st, jj] = await nlCall({ mode: 'clean' });
+  ck('clean list: duplicates and junk are removed, nothing else is lost', st === 200 && jj.before === 4 && jj.after === 2 && jj.removed === 2, JSON.stringify(jj));
+  ck('clean list: the keeper of a duplicate is the row whose id the old unsubscribe links were made from', fs.docs.has('newsletter/' + hId) && !fs.docs.has('newsletter/autoIdAAAAAAAAAAAAAA1'));
+  const oId = (await sha('only@x.com')).slice(0, 40);
+  ck('clean list: a lone row with a stray id moves to the proper id (so its unsubscribe link can be verified)', fs.docs.has('newsletter/' + oId) && !fs.docs.has('newsletter/legacyOnlyId0001') && get('newsletter/' + oId).email === 'only@x.com');
+  [st, jj] = await nlCall({ mode: 'clean' }); ck('clean list: running it again changes nothing', st === 200 && jj.removed === 0 && jj.before === jj.after);
+  seed(); fs.brevo = [];
+  await sub('once@gmail.com'); put('newsletter/autoIdBBBBBBBBBBBBBB2', { email: 'ONCE@gmail.com', date: '2026-10-01' }); put('newsletter/autoIdCCCCCCCCCCCCCC3', { email: 'o.n.c.e@gmail.com' });
+  await sub('other@x.com');
+  [st, jj] = await nlCall({ mode: 'send', campaign: 'cDedupe01', max: 1000 });
+  const sentTo = fs.brevo.flatMap(b => b.messageVersions || []).map(v => v.to[0].email);
+  ck('send: an address that was listed twice gets the newsletter ONCE', st === 200 && sentTo.filter(e => /^o\.?n\.?c\.?e@gmail\.com$/i.test(e)).length === 1 && sentTo.length === 2 && jj.sent === 2, JSON.stringify([jj, sentTo]));
+  ck('send: the list is tidied by the send itself', nlDocs().length === 2);
+}
+
+/* ───────── round 15: every mail leaves a trace, and the System check tells the owner why something did not arrive ───────── */
+{
+  seed(); fs.brevo = [];
+  const log = () => (get('mail_log/recent') || { items: [] }).items;
+  fs.failBrevo = true; fs.failBrevoStatus = 401; fs.failBrevoMsg = 'Key not found';
+  await call('/reset-password', { email: 'x1@x.com' });
+  fs.failBrevo = false; fs.failBrevoStatus = 0; fs.failBrevoMsg = '';
+  ck('reset: a Brevo refusal is written to the mail log (with Brevo\'s own reason and a masked address)', log().length >= 1 && log()[0].k === 'reset' && log()[0].ok === false && log()[0].s === 401 && /Key not found/.test(log()[0].e) && !/x1@x\.com/.test(JSON.stringify(log()[0])), JSON.stringify(log()[0]));
+  seed(); fs.brevo = [];
+  await call('/reset-password', { email: 'x2@x.com' });
+  ck('reset: a delivered mail is logged as ok', log().length >= 1 && log()[0].k === 'reset' && log()[0].ok === true, JSON.stringify(log()));
+  seed();
+  let [st, jj] = await call('/admin/diag', { idToken: await tok('u1'), action: 'run' }); ck('system check: an ordinary customer is refused', st === 403);
+  [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' });
+  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 19 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
+  ck('system check: warns that the sender is a free mailbox (Gmail) — the usual reason mail lands in spam', jj.brevo.sender.freeMailbox === true);
+  fs.brevoSenders = []; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' }); fs.brevoSenders = null;
+  ck('system check: a sender Brevo does not know is reported', st === 200 && jj.brevo.sender.found === false);
+  fs.brevo = []; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'mailtest' });
+  ck('system check: the test mail goes to the OWNER only and its result is returned', st === 200 && jj.ok === true && fs.brevo.length === 1 && fs.brevo[0].to[0].email === 'kadirom7k777@gmail.com' && jj.to.includes('***'), JSON.stringify(jj));
+  fs.failBrevo = true; fs.failBrevoStatus = 400; fs.failBrevoMsg = 'Sender not valid'; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'mailtest' }); fs.failBrevo = false; fs.failBrevoStatus = 0;
+  ck('system check: a refused test mail returns Brevo\'s reason so the owner can fix it', st === 200 && jj.ok === false && /Sender not valid/.test(jj.detail), JSON.stringify(jj));
+  [st] = await call('/admin/diag', { idToken: await adm(), action: 'nope' }); ck('system check: unknown action → 400', st === 400);
 }
 
 /* ───────── account verification route (/account/send-verification) ───────── */

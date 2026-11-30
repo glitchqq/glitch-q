@@ -423,6 +423,12 @@ body{background:radial-gradient(900px 520px at 100% -10%,rgba(212,6,42,.16),tran
 .btn:disabled,.btn[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.55);box-shadow:none;transform:none}
 .ln-check{margin:14px 0 8px;font-size:13px;line-height:2}.ln-check div{display:flex;align-items:center;gap:8px;color:var(--mid)}.ln-check .ok{color:var(--green)}.ln-check i{width:16px}
 .nl-frame{width:100%;height:620px;border:1px solid var(--brd);border-radius:12px;background:#050507}
+.nl-sch{display:inline-flex;border:1px solid var(--brd);border-radius:10px;overflow:hidden}.nl-sch button{background:transparent;border:0;color:var(--dim);padding:6px 12px;font:inherit;font-size:12px;cursor:pointer}.nl-sch button.on{background:rgba(245,34,63,.16);color:#fff}
+.nl-hint{font-size:11.5px;margin-top:5px;line-height:1.6}.nl-hint.ok{color:var(--green)}.nl-hint.bad{color:var(--red)}
+.dg-row{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--brd);border-radius:10px;margin-bottom:8px;font-size:12.5px;line-height:1.7}
+.dg-row i{margin-top:3px}.dg-row b{display:block;color:var(--text)}.dg-row .fix{color:var(--mid);font-size:12px;margin-top:2px}
+.dg-ok i{color:var(--green)}.dg-warn{border-color:rgba(255,184,76,.45)}.dg-warn i{color:var(--amber)}.dg-bad{border-color:rgba(255,92,108,.5)}.dg-bad i{color:var(--red)}
+.dg-log{width:100%;border-collapse:collapse;font-size:12px}.dg-log td{padding:6px 8px;border-bottom:1px solid var(--brd)}
 
 /* device compatibility (see style.css): no text inflation, dark native controls, no iOS focus-zoom, sidebar not hidden under the mobile toolbar */
 :root{color-scheme:dark}
@@ -890,14 +896,16 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           <div class="pf-hint">سطر فارغ = فقرة جديدة · ابدأ السطر بـ <b>##</b> لعنوان فرعي · الأسطر التي تبدأ بـ <b>-</b> تصير قائمة نقطية · <span id="nlLen">0</span>/6000</div>
           <div class="form-row" style="margin-top:12px">
             <div style="flex:1"><label class="form-label" for="nlCta">نص الزر (اختياري)</label><input type="text" id="nlCta" class="adm-inp" maxlength="40" placeholder="تسوّق الآن" oninput="nlDirty()"></div>
-            <div style="flex:2"><label class="form-label" for="nlCtaUrl">رابط الزر (https فقط)</label><input type="url" id="nlCtaUrl" class="adm-inp" dir="ltr" placeholder="https://glitchqq.github.io/glitch-q" oninput="nlDirty()"></div>
+            <div style="flex:2"><label class="form-label" for="nlCtaUrl">رابط الزر <span class="pf-hint" style="display:inline">(يُكمَّل بـ https:// تلقائياً)</span></label><input type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" id="nlCtaUrl" class="adm-inp" dir="ltr" placeholder="glitchqq.github.io/glitch-q" oninput="nlDirty()" onblur="nlFixUrl()"><div id="nlCtaHint" class="nl-hint"></div></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
             <button class="btn btn-o" id="nlPreviewBtn" onclick="nlPreview()"><i class="fa-solid fa-eye"></i> معاينة</button>
             <button class="btn btn-c" id="nlTestBtn" onclick="nlTest()"><i class="fa-solid fa-paper-plane"></i> إرسال تجربة إلى بريدي</button>
           </div>
           <div id="nlMsg" class="pf-hint" style="margin-top:10px"></div>
-          <div id="nlPreviewBox" style="display:none;margin-top:14px"><div class="pf-hint" style="margin-bottom:6px">هكذا ستصل الرسالة (المعاينة لا ترسل شيئاً):</div><iframe id="nlFrame" class="nl-frame" sandbox="" title="معاينة النشرة"></iframe></div>
+          <div id="nlPreviewBox" style="display:none;margin-top:14px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><span class="pf-hint" style="margin:0">هكذا ستصل الرسالة (المعاينة لا ترسل شيئاً):</span>
+            <span class="nl-sch"><button type="button" id="nlSchDark" class="on" onclick="nlScheme('dark')"><i class="fa-solid fa-moon"></i> داكن</button><button type="button" id="nlSchLight" onclick="nlScheme('light')"><i class="fa-solid fa-sun"></i> فاتح</button></span>
+            <span class="pf-hint" style="margin:0">التطبيق يعرض الشكل الذي يناسب وضع جوال القارئ تلقائياً.</span></div><iframe id="nlFrame" class="nl-frame" sandbox="allow-popups allow-popups-to-escape-sandbox" title="معاينة النشرة"></iframe></div>
         </div>
 
         <div class="sec" id="nlSendBox" style="border-color:rgba(245,34,63,.35)">
@@ -1058,6 +1066,15 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
             <span class="toggle-lbl">منبّه صوتي داخل اللوحة عندما تكون مفتوحة (يتكرر حتى تضغط «إسكات»)</span>
           </div>
           <button onclick="alarmTry()" class="btn btn-o btn-sm"><i class="fa-solid fa-volume-high"></i> جرّب الصوت</button>
+        </div>
+        <div class="sec" id="diagCard">
+          <div class="sec-title"><i class="fa-solid fa-stethoscope"></i> فحص النظام (لماذا لا يصل الإيميل / الإشعار؟)</div>
+          <p class="push-note" style="margin-top:0">يسأل الخدمات الحقيقية الآن (Brevo، Firebase، تيليجرام، الإشعارات) ويخبرك بسبب أي عطل وبما تفعله لإصلاحه. لا يُعرض أي مفتاح سري.</p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+            <button id="diagRun" onclick="diagRun()" class="btn btn-c"><i class="fa-solid fa-stethoscope"></i> افحص الآن</button>
+            <button id="diagMail" onclick="diagMail()" class="btn btn-o"><i class="fa-solid fa-envelope-circle-check"></i> أرسل إيميل تجريبي إلى بريدي</button>
+          </div>
+          <div id="diagBody"></div>
         </div>
         <div class="sec">
           <div class="sec-title"><i class="fa-solid fa-sliders"></i> إعدادات الموقع</div>
