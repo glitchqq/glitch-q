@@ -563,11 +563,11 @@ async function handleOrderCreate(request, env, cors, ctx) {
   const senderName = cleanText(data.name, 100);
   if (pay === 'baridimob' && senderName.length < 2) return json({ error: 'Sender name required' }, 400, cors);
 
-  let photo = null, receiptBytes = null, receiptType = '';
+  let photo = null, receiptBytes = null, receiptType = '', rcptRaw = null;
   if (pay === 'baridimob') {
     const img = await readImage(form.get('photo'));
     if (img.err) return json({ error: img.err }, 400, cors);
-    photo = img.blob;
+    photo = img.blob; rcptRaw = img.bytes;
     // a copy is kept for the owner's panel when it fits in one Firestore document (the browser shrinks it first); Telegram always gets the original
     if (img.bytes.length <= RECEIPT_MAX_BYTES) { receiptBytes = img.bytes; receiptType = img.type; }
   }
@@ -576,8 +576,22 @@ async function handleOrderCreate(request, env, cors, ctx) {
   const priced = priceItems(data.items, cat);
   if (priced.err) return json({ error: priced.err }, 400, cors);
 
-  // coupon: checked and reserved atomically so the same code cannot exceed its limit
+  // fraud engine: receipt reuse, linked accounts, velocity, coupon-per-account → refuse, label or HOLD (see FRAUD ENGINE above)
   const code = cleanCode(data.coupon);
+  const oid = randomId(20);
+  let fr = null;
+  const fcfg = await loadFraudCfg(env);
+  if (fcfg.enabled) {
+    fr = await fraudCheck(env, request, fcfg, { uid, oid, did: String(data.did || ''), fp: /^[a-f0-9]{16}$/.test(String(data.fp || '')) ? String(data.fp) : '', rh: String(data.rh || ''), bytes: rcptRaw, phone, recvEmail: recv === 'email' ? email : '', senderName, subtotal: priced.subtotal, coupon: code });
+    if (fr.block) {
+      if (fr.event) {
+        await fsCommit(env, [fsWrite(env, `fraud_events/${randomId(20)}`, { fields: { ...fr.event, status: 'open' }, transforms: { serverTime: ['ts'] }, precondition: { exists: false } })]).catch(() => {});
+        await tgSend(env, `⛔ Order refused — ${fr.block.code}\n🔑 ${uid}\n🎮 ${priced.label}`).catch(() => {});
+      }
+      return json({ error: fr.block.msg, code: fr.block.code }, fr.block.status, cors);
+    }
+  }
+  // coupon: checked and reserved atomically so the same code cannot exceed its limit
   let discount = 0, couponUsed = null;
   if (code) {
     const td = dzDay();
@@ -594,7 +608,6 @@ async function handleOrderCreate(request, env, cors, ctx) {
   }
   const total = Math.max(0, priced.subtotal - discount);
 
-  const oid = randomId(20);
   const doc = {
     product: priced.label,
     status: 'pending',
@@ -613,17 +626,18 @@ async function handleOrderCreate(request, env, cors, ctx) {
   if (claims && RE_EMAIL.test(String(claims.email || ''))) doc.accountEmail = String(claims.email).toLowerCase();
   if (pay === 'hand') doc.phone = phone;
   if (pay === 'baridimob') doc.senderName = senderName;
+  if (fr && fr.risk.score >= 10) { doc.risk = { score: fr.risk.score, level: fr.risk.level, why: fr.risk.why }; if (fr.risk.level === 'high') doc.hold = true; }
 
   const orderWrite = d => fsWrite(env, `orders/${oid}`, { fields: d, transforms: { serverTime: ['ts'] }, precondition: { exists: false } });
   let created;
-  if (receiptBytes) {
-    // order + receipt copy in one atomic commit; if the copy is what the database refuses, the order still goes through without it
-    created = await fsCommit(env, [
-      orderWrite({ ...doc, hasReceipt: true }),
-      fsWrite(env, `order_receipts/${oid}`, { fields: { orderId: oid, userId: uid, mime: receiptType, size: receiptBytes.length, data: receiptBytes }, transforms: { serverTime: ['ts'] } }),
-    ]);
-    if (!created.ok) created = await fsCommit(env, [orderWrite(doc)]);
-  } else created = await fsCommit(env, [orderWrite(doc)]);
+  const extra = fr ? fr.writes : [];                 // fraud index / receipt entry / event: they ride with the order but may never make it fail
+  const copyW = receiptBytes ? fsWrite(env, `order_receipts/${oid}`, { fields: { orderId: oid, userId: uid, mime: receiptType, size: receiptBytes.length, data: receiptBytes }, transforms: { serverTime: ['ts'] } }) : null;
+  // order + receipt copy + fraud entries in one atomic commit; the same receipt arriving at the same moment on another request makes THIS commit fail ("already exists") → refused
+  created = await fsCommit(env, [orderWrite(copyW ? { ...doc, hasReceipt: true } : doc), ...(copyW ? [copyW] : []), ...extra]);
+  if (!created.ok && fr && fr.receiptRace && created.code === 'ALREADY_EXISTS') { await releaseCoupon(env, couponUsed); return json({ error: 'This payment receipt was already used for another order', code: 'receipt_used' }, 409, cors); }
+  if (!created.ok && copyW) created = await fsCommit(env, [orderWrite(doc), ...extra]);          // the receipt copy is what the database refused (too big)
+  if (!created.ok && extra.length) created = await fsCommit(env, [orderWrite(copyW ? { ...doc, hasReceipt: true } : doc), ...(copyW ? [copyW] : [])]);   // fraud bookkeeping must never cost an order
+  if (!created.ok) created = await fsCommit(env, [orderWrite(doc)]);
   if (!created.ok) { await releaseCoupon(env, couponUsed); return json({ error: 'Could not create the order' }, 503, cors); }
 
   const lines = [
@@ -636,10 +650,11 @@ async function handleOrderCreate(request, env, cors, ctx) {
     couponUsed ? `🎟️ ${couponUsed} (-${discount.toLocaleString('en-US')})` : null,
     pay === 'baridimob' ? '💳 BaridiMob' : '🤝 Tlemcen',
     recv === 'email' ? `📧 ${email}` : `📞 ${phone}`,
+    fr && fr.risk.level === 'high' ? `⛔ ON HOLD — risk ${fr.risk.score}: ${fraudWhyLine(fr.risk.why)}` : fr && fr.risk.level === 'watch' ? `⚠️ Watch — risk ${fr.risk.score}: ${fraudWhyLine(fr.risk.why)}` : null,
   ].filter(Boolean).join('\n');
   const sent = await tgSend(env, lines, photo);
   if (!sent) {                                   // the owner would never see this order: undo it and let the customer retry
-    await fsCommit(env, [fsWrite(env, `orders/${oid}`, { delete: true }), fsWrite(env, `order_receipts/${oid}`, { delete: true })]);
+    await fsCommit(env, [fsWrite(env, `orders/${oid}`, { delete: true }), fsWrite(env, `order_receipts/${oid}`, { delete: true }), ...(fr && fr.rcptSha ? [fsWrite(env, `fraud_receipts/${fr.rcptSha}`, { delete: true })] : [])]);
     await releaseCoupon(env, couponUsed);
     return json({ error: 'Could not notify the store, please try again' }, 502, cors);
   }
@@ -649,8 +664,8 @@ async function handleOrderCreate(request, env, cors, ctx) {
     ctx.waitUntil(maybeTick(env).catch(() => {}));
     ctx.waitUntil(pushAdmin(env, {
       t: 'order', oid,
-      title: `🛒 طلب جديد · ${total.toLocaleString('en-US')} دج`,
-      body: `${priced.label.slice(0, 140)}\n${pay === 'baridimob' ? '💳 BaridiMob' : '🤝 تسليم باليد'}${couponUsed ? ' · 🎟️ ' + couponUsed : ''}`,
+      title: fr && fr.risk.level === 'high' ? `⛔ طلب محجوز للمراجعة · ${total.toLocaleString('en-US')} دج` : `🛒 طلب جديد · ${total.toLocaleString('en-US')} دج`,
+      body: `${priced.label.slice(0, 140)}\n${pay === 'baridimob' ? '💳 BaridiMob' : '🤝 تسليم باليد'}${couponUsed ? ' · 🎟️ ' + couponUsed : ''}${fr && fr.risk.level !== 'ok' ? '\n⚠️ درجة الخطورة ' + fr.risk.score : ''}`,
       tag: 'gq-order-' + oid,
     }));
   }
@@ -668,6 +683,169 @@ async function releaseCoupon(env, code) {
     });
   } catch (e) { console.error('RELEASE_COUPON_FAIL ' + e.message); }
 }
+
+/* ═══════════════════════════════════════
+   FRAUD ENGINE — decided on the SERVER at order time, so a browser can never skip it
+   What it looks at (nothing here is a guess about a person; each line is a fact the Worker can count):
+     · receipt        the payment-receipt image: SHA-256 of the uploaded bytes (+ of the ORIGINAL file the browser hashed before shrinking it).
+                      The same receipt on a second order is refused outright — one transfer pays one order.
+     · identities     device id (random, kept by the browser), phone, delivery e-mail (Gmail dots / +tags folded), sender name, device fingerprint,
+                      network address (one-way hash, per day). Each one is an index `fraud_idx/{kind}_{hash} → uids that used it`.
+                      Several ACCOUNTS behind one device/phone/inbox is how referral, coupon and points abuse is done.
+     · velocity       open (pending) orders per account, orders per account/day, orders per network/day
+     · account        very new account + large amount; first order with a coupon; same coupon already used by this account or a linked one
+     · referral       the referrer is linked to the referred account (same device/phone/inbox) → the referral reward is withheld
+   Result: a score 0–100 → ok | watch (a label on the order) | high (the order is HELD: its code cannot be sent until the owner releases it).
+   Hard refusals (no order is created): receipt already used, too many open orders, daily limits, coupon already used on this account.
+   Everything it stores is hashed (HMAC with the Worker's secret) — no raw phone, address or device id — in collections only the owner/Worker can read.
+   The owner switches it off or tunes it in settings/fraud (panel: «مكافحة الاحتيال»). Honest limit: an edited image defeats any hash; the real
+   safeguard for a forged receipt is still checking the money in BaridiMob — the hold exists to make sure you do that for the risky ones.
+═══════════════════════════════════════ */
+const FRAUD_DEFAULTS = { enabled: true, holdScore: 60, watchScore: 30, maxPending: 3, maxOrdersDay: 10, ipOrdersDay: 25, highAmountDZD: 15000, couponPerUser: 1, freeClaimsPerDevice: 4 };
+async function loadFraudCfg(env) {
+  let r = {};
+  try { const d = await fsGet(env, 'settings/fraud'); r = d.exists ? d.data : {}; } catch { r = {}; }
+  const D = FRAUD_DEFAULTS, n = (v, d, lo, hi) => Math.floor(econNum(v, d, lo, hi));
+  return {
+    enabled: r.enabled !== false,
+    holdScore: n(r.holdScore, D.holdScore, 30, 100), watchScore: n(r.watchScore, D.watchScore, 10, 90),
+    maxPending: n(r.maxPending, D.maxPending, 1, 20), maxOrdersDay: n(r.maxOrdersDay, D.maxOrdersDay, 1, 100), ipOrdersDay: n(r.ipOrdersDay, D.ipOrdersDay, 3, 500),
+    highAmountDZD: n(r.highAmountDZD, D.highAmountDZD, 1000, 1000000), couponPerUser: n(r.couponPerUser, D.couponPerUser, 0, 50),
+    freeClaimsPerDevice: n(r.freeClaimsPerDevice, D.freeClaimsPerDevice, 1, 50),
+  };
+}
+const normPhone = p => { const d = String(p || '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-9) : ''; };
+const normPerson = x => { const t = String(x || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z؀-ۿ\s]/g, ' ').split(/\s+/).filter(w => w.length > 1).sort().join(''); return t.length >= 6 ? t : ''; };
+const RE_DID = /^[a-f0-9]{32}$/, RE_RH = /^[a-f0-9]{64}$/;
+async function fHash(env, kind, raw) { raw = String(raw || ''); return raw ? (await hmacHex(unsubSecret(env) || 'gq-fraud', kind + '|' + raw)).slice(0, 24) : ''; }
+// one request for several documents (a missing one is simply absent from the map)
+async function fsBatchGet(env, paths) {
+  const out = new Map();
+  if (!paths.length) return out;
+  const r = await fetch(`${fsUrl(env)}:batchGet`, { method: 'POST', headers: await fsHeaders(env), body: JSON.stringify({ documents: paths.map(p => `${fsRoot(env)}/${p}`) }) });
+  if (!r.ok) throw new Error('fsBatchGet ' + r.status);
+  for (const x of await r.json()) if (x.found) { const d = fsDecDoc(x.found); out.set(String(x.found.name).split(`${fsRoot(env)}/`)[1], d); }
+  return out;
+}
+const FRAUD_STRONG = ['d', 'p', 'e'];                 // device id, phone, e-mail inbox: hard to share by accident
+const fraudPath = (k, h) => (k === 'i' ? `fraud_ip/${h}` : `fraud_idx/${k}_${h}`);
+/* The pure part: facts in → score out. (Unit-tested on its own.) */
+function fraudScore(x, cfg) {
+  const why = []; let score = 0;
+  const add = (code, n, w) => { score += w; why.push(n === null ? code : code + ':' + n); };
+  if (x.devOthers) add('dev', x.devOthers, Math.min(40, 25 * x.devOthers));
+  if (x.bannedLink) add('banned_link', null, 60);
+  if (x.phoneOthers) add('phone', x.phoneOthers, x.phoneOthers >= 3 ? 40 : 25);
+  if (x.mailOthers) add('mail', x.mailOthers, 20);
+  if (x.nameOthers >= 2) add('name', x.nameOthers, 15);
+  if (x.fpOthers >= 3) add('fp', x.fpOthers, 10);
+  if (x.ipOthers >= 4) add('ip', x.ipOthers, 8);
+  if (x.refLinked) add('ref_link', null, 60);
+  if (x.couponLinked) add('coupon_link', x.couponLinked, 30);
+  if (x.ageHours !== null && x.ageHours < 1) add('new_1h', null, 10);
+  if (x.ageHours !== null && x.ageHours < 24 && x.amount >= cfg.highAmountDZD) add('new_big', null, 20);
+  if (x.firstOrder && x.coupon) add('first_coupon', null, 10);
+  if (x.pending >= 2) add('pending', x.pending, 15);
+  if (x.today >= 4) add('fast', x.today, 15);
+  score = Math.min(100, score);
+  return { score, level: score >= cfg.holdScore ? 'high' : score >= cfg.watchScore ? 'watch' : 'ok', why };
+}
+async function sha256Bytes(b) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b))).map(x => x.toString(16).padStart(2, '0')).join(''); }
+/* Gathers the facts for one order and decides.  Returns { block?:{status,code,msg}, risk, writes[] }.
+   `writes` (index entries, the receipt entry, the event, the user's flags) ride in the SAME commit as the order; they can never make an order fail. */
+async function fraudCheck(env, request, cfg, o) {
+  const ip = clientIp(request), day = dzDay(), now = Date.now();
+  const subject = o.uid !== 'guest' ? o.uid : 'g_' + (await fHash(env, 'g', o.did || ip)).slice(0, 12);
+  const ids = {
+    d: o.did && RE_DID.test(o.did) ? await fHash(env, 'd', o.did) : '', f: o.fp ? await fHash(env, 'f', o.fp) : '',
+    i: ip !== 'unknown' ? await fHash(env, 'i', ip + '|' + day) : '', p: await fHash(env, 'p', normPhone(o.phone)),
+    e: o.recvEmail ? await fHash(env, 'e', canonEmail(o.recvEmail)) : '', s: await fHash(env, 's', normPerson(o.senderName)),
+  };
+  const kinds = Object.keys(ids).filter(k => ids[k]);
+  const sha = o.bytes ? (await sha256Bytes(o.bytes)).slice(0, 40) : '';
+  const rkeys = sha ? ['s:' + sha].concat(o.rh && RE_RH.test(o.rh) ? ['o:' + o.rh.slice(0, 40)] : []) : [];   // s: the bytes we received · o: the ORIGINAL file, hashed by the browser before it shrank it
+  const real = o.uid !== 'guest';
+  const [userDoc, idxDocs, rcptHits, pendRows, dayRows, cpnRows] = await Promise.all([
+    real ? fsGet(env, `users/${o.uid}`).catch(() => ({ exists: false, data: {} })) : { exists: false, data: {} },
+    fsBatchGet(env, kinds.map(k => fraudPath(k, ids[k]))).catch(() => new Map()),
+    rkeys.length ? fsQuery(env, 'fraud_receipts', { filters: [['keys', 'ARRAY_CONTAINS_ANY', rkeys]], limit: 5 }).catch(() => []) : [],
+    real ? fsQuery(env, 'orders', { filters: [['userId', 'EQUAL', o.uid], ['status', 'EQUAL', 'pending']], limit: 12 }).catch(() => []) : [],
+    real ? fsQuery(env, 'orders', { filters: [['userId', 'EQUAL', o.uid], ['date', 'EQUAL', dzDate()]], limit: 40 }).catch(() => []) : [],
+    real && o.coupon ? fsQuery(env, 'orders', { filters: [['userId', 'EQUAL', o.uid], ['coupon', 'EQUAL', o.coupon]], limit: 12 }).catch(() => []) : [],
+  ]);
+  const user = userDoc.data || {};
+  const refuse = (status, code, msg, ev) => ({ block: { status, code, msg }, event: ev || null, risk: { score: 0, level: 'ok', why: [] }, writes: [] });
+  const event = (kind, level, score, why, extra) => ({ kind, level, score, why, uid: subject, ip: ids.i, ...extra });
+
+  // 1. the same receipt again → refused (unless it is this account re-sending a receipt whose order the owner rejected)
+  if (rcptHits.length) {
+    let reuse = true;
+    const h = rcptHits[0];
+    if (h.data.uid === subject && /^[A-Za-z0-9]{10,40}$/.test(String(h.data.orderId || ''))) {
+      try { const old = await fsGet(env, `orders/${h.data.orderId}`); if (!old.exists || old.data.status === 'rejected') reuse = false; } catch { /* keep refusing */ }
+    }
+    if (reuse) return refuse(409, 'receipt_used', 'This payment receipt was already used for another order', event('receipt_reuse', 'block', 100, ['receipt:' + (h.data.uid === subject ? 'same_account' : 'other_account')], { oid: String(h.data.orderId || '').slice(0, 40) }));
+  }
+  // 2. velocity (hard limits)
+  if (real) {
+    if (pendRows.length >= cfg.maxPending) return refuse(429, 'too_many_pending', 'Too many open orders — wait for the current ones to be processed');
+    if (dayRows.length >= cfg.maxOrdersDay) return refuse(429, 'daily_limit', 'Daily order limit reached');
+  }
+  if (ids.i && await dHit(env, 'ordip_' + ids.i, cfg.ipOrdersDay, 86400)) return refuse(429, 'daily_limit', 'Daily order limit reached for this network');
+  // 3. a coupon is for one account, once (the owner can raise it in settings/fraud; 0 = unlimited)
+  const cpUsed = cpnRows.filter(r => r.data.status !== 'rejected').length;
+  if (real && o.coupon && cfg.couponPerUser > 0 && cpUsed >= cfg.couponPerUser) return refuse(409, 'coupon_used', 'This coupon was already used on your account');
+  if (!real && o.coupon && ids.i && await dHit(env, 'cpg_' + ids.i + '_' + o.coupon, 1, 86400)) return refuse(409, 'coupon_used', 'This coupon was already used from this network today');
+
+  // 4. who else is behind these identities
+  const others = {};
+  for (const k of kinds) { const d = idxDocs.get(fraudPath(k, ids[k])); others[k] = ((d && Array.isArray(d.data.uids)) ? d.data.uids : []).filter(u => u !== subject); }
+  const strongUids = [...new Set(FRAUD_STRONG.flatMap(k => others[k] || []))].slice(0, 8);
+  let bannedLink = false;
+  if (strongUids.length) {
+    const bm = await fsBatchGet(env, strongUids.map(u => `banned_users/${encodeURIComponent(u)}`)).catch(() => new Map());
+    for (const [, d] of bm) { const until = Number(d.data.until); if (!(until > 0 && now >= until)) bannedLink = true; }
+  }
+  const linkedAll = new Set(Object.values(others).flat());
+  const refUid = String(user.referredBy || '');
+  const refLinked = !!refUid && (FRAUD_STRONG.some(k => (others[k] || []).includes(refUid)) || ((others.f || []).includes(refUid) && (others.i || []).includes(refUid)));
+  // the same coupon already spent by an account behind the same device/phone/inbox
+  let couponLinked = 0;
+  if (real && o.coupon && strongUids.length) {
+    const lk = await Promise.all(strongUids.slice(0, 4).map(u => fsQuery(env, 'orders', { filters: [['userId', 'EQUAL', u], ['coupon', 'EQUAL', o.coupon]], limit: 3 }).catch(() => [])));
+    couponLinked = lk.filter(rows => rows.some(r => r.data.status !== 'rejected')).length;
+  }
+  const created = Date.parse(user.created) || 0;
+  const x = {
+    devOthers: (others.d || []).length, phoneOthers: (others.p || []).length, mailOthers: (others.e || []).length, nameOthers: (others.s || []).length,
+    fpOthers: (others.f || []).length, ipOthers: (others.i || []).length, bannedLink, refLinked, couponLinked,
+    ageHours: real && created ? (now - created) / 3600000 : null, amount: o.subtotal, firstOrder: real && (Number(user.orders) || 0) === 0, coupon: !!o.coupon,
+    pending: pendRows.length, today: dayRows.length,
+  };
+  const risk = fraudScore(x, cfg);
+
+  // 5. what to remember (rides in the order's commit)
+  const writes = [];
+  for (const k of kinds) {
+    const cur = idxDocs.get(fraudPath(k, ids[k])), uids = cur && Array.isArray(cur.data.uids) ? cur.data.uids : [];
+    if (!uids.includes(subject) && uids.length < 15) writes.push(fsWrite(env, fraudPath(k, ids[k]), { fields: { kind: k, last: now }, transforms: { arrayUnion: { uids: [subject] } } }));
+  }
+  if (sha) {
+    const reuseOk = rcptHits.length > 0;                          // only reachable when the old order was rejected: the entry moves to the new order
+    writes.push(fsWrite(env, `fraud_receipts/${sha}`, { fields: { keys: rkeys, orderId: o.oid, uid: subject, day }, transforms: { serverTime: ['ts'] }, ...(reuseOk ? {} : { precondition: { exists: false } }) }));
+  }
+  const fk = ['d', 'p', 'e', 's', 'f'].filter(k => ids[k]).map(k => k + '_' + ids[k]);
+  if (real) {                                         // per-account flags live in an owner-only collection (the customer can read his own users/ document)
+    const uf = { lastIpH: ids.i || '', ...(ids.d ? { devHash: ids.d } : {}), ...(refLinked ? { refBlocked: true } : {}) };
+    writes.push(fsWrite(env, `fraud_users/${o.uid}`, { fields: uf, transforms: fk.length ? { arrayUnion: { fraudKeys: fk } } : {} }));
+  }
+  let ev = null;
+  if (risk.level === 'high') ev = event('order_hold', 'high', risk.score, risk.why, { oid: o.oid });
+  if (ev) writes.push(fsWrite(env, `fraud_events/${randomId(20)}`, { fields: { ...ev, status: 'open' }, transforms: { serverTime: ['ts'] }, precondition: { exists: false } }));
+  return { risk, writes, rcptSha: sha, linked: linkedAll.size, event: null, receiptRace: !!sha && !rcptHits.length };
+}
+const FRAUD_WHY_EN = { dev: 'same device as other account(s)', banned_link: 'linked to a banned account', phone: 'same phone as other account(s)', mail: 'same inbox as other account(s)', name: 'same sender name on several accounts', fp: 'device fingerprint shared', ip: 'same network as several accounts', ref_link: 'referrer and referred account are linked', coupon_link: 'coupon already used by a linked account', new_1h: 'account created less than an hour ago', new_big: 'new account, large order', first_coupon: 'first order with a coupon', pending: 'several open orders', fast: 'many orders today' };
+const fraudWhyLine = why => (why || []).map(w => { const [c, n] = String(w).split(':'); return (FRAUD_WHY_EN[c] || c) + (n ? ' (' + n + ')' : ''); }).join('; ');
 
 /* ═══════════════════════════════════════
    TRACK ORDER — returns only status/product/date (never contact details)
@@ -1546,6 +1724,12 @@ async function maybeTick(env) {
   const now = Date.now();
   if (now - _tickAt < 5 * 60000) return;
   _tickAt = now;
+  try {
+    if (!(await dHit(env, 'fraudpurge', 1, 3600))) {
+      const old = await fsQuery(env, 'fraud_ip', { filters: [['last', 'LESS_THAN', now - 3 * 86400000]], limit: 100 });
+      if (old.length) await fsCommit(env, old.map(r => fsWrite(env, `fraud_ip/${r.id}`, { delete: true })));
+    }
+  } catch (e) { console.error('FRAUD_PURGE_FAIL ' + e.message); }
   if (await dHit(env, 'rettick', 1, 600)) return;
   await retentionTick(env, {});
 }
@@ -1922,6 +2106,16 @@ async function account(request, env, cors, { maxBody = 2048 } = {}) {
   return { claims: a.claims, body, uid: a.claims.sub };
 }
 
+// A device that already served its quota of accounts today (settings/fraud.freeClaimsPerDevice, default 4) gets no more free daily points.
+// Fail-open: no device id known, the engine switched off, or a database hiccup → the claim goes through.
+async function freeClaimOver(env, uid, kind) {
+  try {
+    const fu = await fsGet(env, `fraud_users/${uid}`), dh = fu.exists ? String(fu.data.devHash || '') : '';
+    if (!dh) return false;
+    const cfg = await loadFraudCfg(env);
+    return cfg.enabled ? await dHit(env, `frc_${kind}_${dh}_${dzDay()}`, cfg.freeClaimsPerDevice, 90000) : false;
+  } catch { return false; }
+}
 // lastLogin is stored as YYYY-MM-DD (Algeria). Older accounts hold the browser's toDateString() form, so read both.
 function normDay(v) {
   v = String(v || '');
@@ -1934,6 +2128,7 @@ async function handleStreak(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
   const [paused, e] = await Promise.all([pointsPaused(env), loadEcon(env)]);
   if (paused) return json({ ok: false, reason: 'paused' }, 200, cors);
+  if (await freeClaimOver(env, g.uid, 's')) return json({ ok: false, reason: 'device_limit' }, 200, cors);
   const today = dzDay(), yesterday = dzDay(-1);
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {
     if (!cur.exists) return { abort: 'nouser' };
@@ -1953,6 +2148,7 @@ async function handleSpin(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
   const [paused, e] = await Promise.all([pointsPaused(env), loadEcon(env)]);
   if (paused) return json({ ok: false, reason: 'paused' }, 200, cors);
+  if (await freeClaimOver(env, g.uid, 'w')) return json({ ok: false, reason: 'device_limit' }, 200, cors);
   const now = Date.now();
   const idx = randomInt(SPIN_SLOTS), prize = { pts: e.wheelPts };             // fixed prize; the slice is only where the animation stops
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {
@@ -2031,6 +2227,14 @@ async function handleReferral(request, env, cors) {
   const rows = await fsQuery(env, 'users', { filters: [['uid_short', 'EQUAL', ref]], limit: 1 });
   if (!rows.length || rows[0].id === g.uid) return json({ ok: false }, 200, cors);
   const refUid = rows[0].id;
+  // the "friend" is the referrer's own inbox under another spelling → no referral, and the reward is withheld for good
+  if (canonEmail(String(g.claims.email || '')) && canonEmail(String(g.claims.email || '')) === canonEmail(String(rows[0].data.email || ''))) {
+    await fsCommit(env, [
+      fsWrite(env, `fraud_users/${g.uid}`, { fields: { refBlocked: true } }),
+      fsWrite(env, `fraud_events/${randomId(20)}`, { fields: { kind: 'ref_self', level: 'high', score: 80, why: ['mail:1'], uid: g.uid, oid: '', status: 'open' }, transforms: { serverTime: ['ts'] }, precondition: { exists: false } }),
+    ]).catch(() => {});
+    return json({ ok: false, reason: 'self' }, 200, cors);
+  }
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {
     if (!cur.exists) return { abort: 'nouser' };
     if (cur.data.referredBy) return { abort: 'already' };
@@ -2044,9 +2248,19 @@ async function handleReferral(request, env, cors) {
 // Multi-account heuristic: flags many accounts sharing one device fingerprint (for the owner to review).
 async function handleFingerprint(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
-  const fp = cleanText(g.body.fp, 16);
+  const fp = cleanText(g.body.fp, 16), did = String(g.body.did || '');
   if (!/^[a-f0-9]{16}$/.test(fp)) return json({ ok: false }, 200, cors);
   if (hit('fp:' + g.uid, 2, 3600000)) return json({ ok: true }, 200, cors);
+  // the browser's own random device id (kept in its storage): several ACCOUNTS behind one device is the signature of farming — remembered hashed, flagged for the owner from the 3rd account
+  if (RE_DID.test(did)) {
+    try {
+      const dh = await fHash(env, 'd', did), cur = await fsGet(env, `fraud_idx/d_${dh}`), uids = Array.isArray(cur.data.uids) ? cur.data.uids : [];
+      const w = [fsWrite(env, `fraud_users/${g.uid}`, { fields: { devHash: dh } })];
+      if (!uids.includes(g.uid) && uids.length < 15) w.push(fsWrite(env, `fraud_idx/d_${dh}`, { fields: { kind: 'd', last: Date.now() }, transforms: { arrayUnion: { uids: [g.uid] } } }));
+      if (!uids.includes(g.uid) && uids.length >= 2) w.push(fsWrite(env, `fraud_events/${randomId(20)}`, { fields: { kind: 'multi_device', level: 'watch', score: 30, why: ['dev:' + uids.length], uid: g.uid, status: 'open' }, transforms: { serverTime: ['ts'] }, precondition: { exists: false } }));
+      await fsCommit(env, w);
+    } catch (e) { console.error('FP_DEV_FAIL ' + e.message); }
+  }
   await fsCommit(env, [fsWrite(env, `users/${g.uid}`, { fields: { fingerprint: fp }, precondition: { exists: true } })]);
   const rows = await fsQuery(env, 'users', { filters: [['fingerprint', 'EQUAL', fp]], limit: 10 });
   const others = rows.map(r => r.id).filter(id => id !== g.uid);
@@ -2157,6 +2371,8 @@ async function handleAdminSendCode(request, env, cors) {
     const o = await fsGet(env, `orders/${orderId}`);
     if (!o.exists) return json({ error: 'Order not found' }, 404, cors);
     const d = o.data;
+    // a HELD order (fraud engine) is not delivered until the owner has looked at it: he releases it in the panel, or passes override:true knowingly
+    if (d.hold === true && body.override !== true) return json({ error: 'Order is on hold for review', hold: true, risk: d.risk || null }, 409, cors);
     if (RE_ID.test(orderId)) { const links = await invLinks(env, orderId); if (links) invoice = { links, total: Math.max(0, Math.floor(Number(d.totalDZD) || 0)) }; }
     until = String(d.codeValidUntil || '');   /* set when the order was delivered, so a re-send never extends the deadline */
     product = product || cleanText(d.product, 200);

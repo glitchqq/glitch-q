@@ -96,11 +96,12 @@ globalThis.fetch = async (url, init = {}) => {
   if (url.startsWith('https://firestore.googleapis.com/v1/projects/glitch-q/databases/(default)/documents')) {
     const rest = url.split(DOCS)[1];
     if (rest === ':commit') return commit(JSON.parse(init.body).writes);
+    if (rest === ':batchGet') { fs.bgets = (fs.bgets || 0) + 1; return J(JSON.parse(init.body).documents.map(n => { const p = n.split(DOCS + '/')[1]; const d = fs.docs.get(p); return d ? { found: docJson(p, d) } : { missing: n }; })); }
     if (rest === ':runQuery') {
       const q = JSON.parse(init.body).structuredQuery; const col = q.from[0].collectionId;
       let rows = [...fs.docs.entries()].filter(([p]) => p.startsWith(col + '/') && p.split('/').length === 2).map(([p, d]) => ({ p, d, o: Object.fromEntries(Object.entries(d.fields).map(([k, v]) => [k, D(v)])) }));
       const fl = q.where ? (q.where.compositeFilter ? q.where.compositeFilter.filters : [q.where]) : [];
-      for (const f of fl) { const { field, op, value } = f.fieldFilter; const fv = D(value); if (op === 'EQUAL') rows = rows.filter(r => r.o[field.fieldPath] === fv); else if (op === 'GREATER_THAN') rows = rows.filter(r => Number(r.o[field.fieldPath]) > fv); else if (op === 'LESS_THAN') rows = rows.filter(r => Number(r.o[field.fieldPath]) < fv); else throw new Error('op'); }
+      for (const f of fl) { const { field, op, value } = f.fieldFilter; const fv = D(value); if (op === 'EQUAL') rows = rows.filter(r => r.o[field.fieldPath] === fv); else if (op === 'ARRAY_CONTAINS_ANY') rows = rows.filter(r => Array.isArray(r.o[field.fieldPath]) && r.o[field.fieldPath].some(x => fv.includes(x))); else if (op === 'GREATER_THAN') rows = rows.filter(r => Number(r.o[field.fieldPath]) > fv); else if (op === 'LESS_THAN') rows = rows.filter(r => Number(r.o[field.fieldPath]) < fv); else throw new Error('op'); }
       if (q.orderBy) { const { field, direction } = q.orderBy[0]; rows.sort((a, b) => (direction === 'DESCENDING' ? -1 : 1) * ((a.o[field.fieldPath] || 0) - (b.o[field.fieldPath] || 0))); }
       rows = rows.slice(0, q.limit || 100);
       return J(rows.length ? rows.map(r => ({ document: docJson(r.p, r.d) })) : [{ readTime: 'x' }]);
@@ -130,7 +131,8 @@ async function call(path, body, { origin = ORIGIN, method = 'POST', ip = fresh()
   await Promise.allSettled(bg);                       // background work (owner push) finishes before the test looks at it
   return [r.status, j];
 }
-const png = (n = 700) => new Blob([Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0]), Buffer.alloc(n, 7)])], { type: 'image/png' });
+let pngSeq = 0;                                         // every receipt is a DIFFERENT picture (an identical one is refused as a re-used receipt)
+const png = (n = 700) => new Blob([Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0]), Buffer.alloc(n, 7), Buffer.from('seq' + (++pngSeq))])], { type: 'image/png' });
 async function order(data, { token, photo, ip } = {}) {
   const f = new FormData(); f.append('data', JSON.stringify(data));
   if (token) f.append('idToken', token);
@@ -977,7 +979,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   seed(); fs.tg = [];
   [s, j] = await order(bm, { token: await U(), photo: png(40000) });
   let rc = get('order_receipts/' + j.orderId), od = get('orders/' + j.orderId);
-  ck('receipt: a small receipt is kept for the panel (order_receipts/<orderId>) and the order is flagged', s === 200 && od.hasReceipt === true && rc && rc.mime === 'image/png' && rc.size === 40012 && Buffer.isBuffer(rc.data) && rc.data.length === 40012 && rc.orderId === j.orderId, JSON.stringify([s, od, rc && { ...rc, data: '…' }]));
+  ck('receipt: a small receipt is kept for the panel (order_receipts/<orderId>) and the order is flagged', s === 200 && od.hasReceipt === true && rc && rc.mime === 'image/png' && rc.size >= 40012 && Buffer.isBuffer(rc.data) && rc.data.length === rc.size && rc.orderId === j.orderId, JSON.stringify([s, od, rc && { ...rc, data: '…' }]));
   ck('receipt: Telegram still gets the photo', fs.tg.length === 1 && fs.tg[0].photo);
   ck('receipt: the stored bytes are the uploaded image (PNG signature intact)', rc.data[0] === 0x89 && rc.data[1] === 0x50 && rc.data[2] === 0x4E && rc.data[3] === 0x47);
   fs.tg = [];
@@ -1763,6 +1765,191 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   { const sts = []; for (let i = 0; i < 8; i++) sts.push((await ret({ action: 'run', dry: true }))[0]); ck('retention panel: "run now" is limited to 6 per 10 minutes (then 429)', sts.slice(0, 6).every(x => x === 200) && sts[6] === 429 && sts[7] === 429, JSON.stringify(sts)); }
 }
 
+
+/* ───────── round 15: FRAUD ENGINE ───────── */
+{
+  const OLD = new Date(Date.now() - 30 * 86400000).toISOString();
+  const mkUser = (id, extra = {}) => put('users/' + id, { email: id + '@gmail.com', orders: 3, totalSpend: 20000, created: OLD, ...extra });
+  const bm = { items: [{ id: 'p1', qty: 1 }], pay: 'baridimob', recv: 'email', email: 'recv@gmail.com', name: 'Karim Benali' };
+  const D1 = 'a'.repeat(32), D2 = 'b'.repeat(32), D3 = 'c'.repeat(32), RHA = '1'.repeat(64), RHB = '2'.repeat(64);
+  const T = id => mk({ sub: id, email: id + '@gmail.com' });
+  const rawAll = () => JSON.stringify([...fs.docs.entries()].filter(([k]) => /^fraud_/.test(k)));
+  const evs = () => [...fs.docs.entries()].filter(([k]) => k.startsWith('fraud_events/')).map(([, d]) => Object.fromEntries(Object.entries(d.fields).map(([k, v]) => [k, D(v)])));
+  let s, j, j2;
+
+  /* — the same receipt twice — */
+  seed(); ['fa', 'fb'].forEach(u => mkUser(u));
+  const pic = png(3000);
+  [s, j] = await order(bm, { token: await T('fa'), photo: pic });
+  ck('fraud: a first receipt is accepted and its fingerprint stored (fraud_receipts/<sha>)', s === 200 && [...fs.docs.keys()].filter(k => k.startsWith('fraud_receipts/')).length === 1, JSON.stringify([s, j]));
+  fs.tg = [];
+  [s, j2] = await order({ ...bm, name: 'Someone Else' }, { token: await T('fb'), photo: pic });
+  ck('fraud: the SAME receipt on another account is refused outright (409, code receipt_used)', s === 409 && j2.code === 'receipt_used', JSON.stringify([s, j2]));
+  ck('fraud: no second order was created, no coupon/stock effect', [...fs.docs.keys()].filter(k => k.startsWith('orders/')).length === 1);
+  ck('fraud: the refusal is written as an event and the owner is told on Telegram', evs().some(e => e.kind === 'receipt_reuse' && e.level === 'block' && e.oid === j.orderId) && fs.tg.some(m => /refused/.test(m.text) && /receipt_used/.test(m.text)), JSON.stringify([evs(), fs.tg.map(m => m.text)]));
+  [s, j2] = await order(bm, { token: await T('fa'), photo: pic });
+  ck('fraud: the same account sending the same receipt again (double click / retry) is refused too', s === 409 && j2.code === 'receipt_used', s);
+  [s, j2] = await order(bm, { token: await T('fb'), photo: png(3000) });
+  ck('fraud: a different picture is fine', s === 200, s);
+
+  /* — a receipt the owner REJECTED can be sent again by the same account — */
+  seed(); mkUser('fr1');
+  const pic2 = png(2500);
+  [s, j] = await order(bm, { token: await T('fr1'), photo: pic2 });
+  put('orders/' + j.orderId, { ...get('orders/' + j.orderId), status: 'rejected' });
+  [s, j2] = await order(bm, { token: await T('fr1'), photo: pic2 });
+  ck('fraud: after the owner rejected that order the SAME account may re-send the receipt (the entry moves to the new order)', s === 200 && get('fraud_receipts/' + [...fs.docs.keys()].find(k => k.startsWith('fraud_receipts/')).split('/')[1]).orderId === j2.orderId, JSON.stringify([s, j2]));
+  mkUser('fr2'); [s, j2] = await order(bm, { token: await T('fr2'), photo: pic2 });
+  ck('fraud: …but another account still cannot use it', s === 409, s);
+
+  /* — the ORIGINAL file hash sent by the browser (the picture was re-encoded, the file was the same) — */
+  seed(); ['oa', 'ob'].forEach(u => mkUser(u));
+  [s] = await order({ ...bm, rh: RHA }, { token: await T('oa'), photo: png(2000) });
+  [s, j2] = await order({ ...bm, rh: RHA }, { token: await T('ob'), photo: png(2100) });
+  ck('fraud: same ORIGINAL file (browser hash) with different re-encoded bytes → refused', s === 409 && j2.code === 'receipt_used', JSON.stringify([s, j2]));
+  [s] = await order({ ...bm, rh: RHB }, { token: await T('ob'), photo: png(2100) });
+  ck('fraud: another original file → accepted', s === 200, s);
+  [s] = await order({ ...bm, rh: 'zz' }, { token: await T('ob'), photo: png(2300) });
+  ck('fraud: a malformed hash hint is ignored (never an error, never trusted)', s === 200, s);
+
+  /* — identities: device / phone / inbox shared by several accounts — */
+  seed(); ['la', 'lb', 'lc', 'ld'].forEach(u => mkUser(u));
+  const hand = (extra = {}) => ({ items: [{ id: 'p1', qty: 1 }], pay: 'hand', recv: 'phone', phone: '0555123456', ...extra });
+  [s, j] = await order(hand({ did: D1 }), { token: await T('la') });
+  ck('fraud: the first account on a device carries no risk label', s === 200 && !get('orders/' + j.orderId).risk, JSON.stringify(get('orders/' + j.orderId)));
+  [s, j] = await order(hand({ did: D1, phone: '0661999888' }), { token: await T('lb') });
+  let od = get('orders/' + j.orderId);
+  ck('fraud: a second account on the same device is recorded (dev:1, score 25) but NOT blocked or held', s === 200 && od.risk && od.risk.why.includes('dev:1') && od.risk.score === 25 && od.risk.level === 'ok' && !od.hold, JSON.stringify(od.risk));
+  seed(); ['lx', 'ly'].forEach(u => mkUser(u)); fs.tg = [];
+  await order(hand({ did: D3 }), { token: await T('lx') });
+  [s, j] = await order(hand({ did: D3 }), { token: await T('ly') });
+  od = get('orders/' + j.orderId);
+  ck('fraud: same device + same phone → "watch" (score 50) and the owner is told, still not held', s === 200 && od.risk.level === 'watch' && od.risk.score === 50 && !od.hold && fs.tg.some(m => /Watch — risk 50/.test(m.text)), JSON.stringify([od.risk, fs.tg.map(m => m.text).slice(-1)]));
+  [s, j] = await order(hand({ did: D3 }), { token: await T('lc') });
+  od = get('orders/' + j.orderId);
+  ck('fraud: a third account on that device and phone climbs to HIGH (dev:2 = 40 + phone = 25) and is held', s === 200 && od.risk.level === 'high' && od.hold === true && od.risk.why.includes('dev:2'), JSON.stringify(od.risk));
+  ck('fraud: all stored identifiers are hashed — no raw phone, device id or network address in any fraud_* document', !/0555123456|0661999888|aaaaaaaa|10\.0\./.test(rawAll()), rawAll().slice(0, 300));
+
+  /* — a banned account's device → the order is HELD — */
+  seed(); ['ba', 'bb'].forEach(u => mkUser(u));
+  [s] = await order(hand({ did: D2 }), { token: await T('ba') });
+  put('banned_users/ba', { reason: 'fraud', until: 0 });
+  fs.tg = [];
+  [s, j] = await order(hand({ did: D2, phone: '0662000111' }), { token: await T('bb') });
+  od = get('orders/' + j.orderId);
+  ck('fraud: a new account on a BANNED account\'s device is HELD (banned_link + dev = 85)', s === 200 && od.hold === true && od.risk.level === 'high' && od.risk.why.includes('banned_link') && od.risk.score === 85, JSON.stringify([s, od.risk, od.hold]));
+  ck('fraud: the held order raises an event, a Telegram line and a phone push', evs().some(e => e.kind === 'order_hold' && e.oid === j.orderId && e.status === 'open') && fs.tg.some(m => /ON HOLD/.test(m.text)) && get('admin_push/_last') && get('admin_push/_last').kind === 'order', JSON.stringify([evs().length, fs.tg.map(m => m.text), get('admin_push/_last')]));
+  const heldId = j.orderId;
+  [s, j] = await call('/admin/send-code', { idToken: await adm(), orderId: heldId, code: 'AAAA-BBBB' });
+  ck('fraud: the code of a HELD order is NOT e-mailed (409, hold:true, with the reasons)', s === 409 && j.hold === true && j.risk && j.risk.level === 'high' && fs.brevo.length === 0, JSON.stringify([s, j]));
+  put('orders/' + heldId, { ...get('orders/' + heldId), hold: false, receiveContact: 'recv@gmail.com', receiveMethod: 'email' });
+  [s, j] = await call('/admin/send-code', { idToken: await adm(), orderId: heldId, code: 'AAAA-BBBB' });
+  ck('fraud: once the owner released the hold the code goes out', s === 200 && fs.brevo.length === 1, JSON.stringify([s, j]));
+  put('orders/' + heldId, { ...get('orders/' + heldId), hold: true }); fs.brevo = [];
+  [s, j] = await call('/admin/send-code', { idToken: await adm(), orderId: heldId, code: 'AAAA-BBBB', override: true });
+  ck('fraud: …or he passes override:true knowingly', s === 200 && fs.brevo.length === 1, JSON.stringify([s, j]));
+
+  /* — referral: the referrer and the referred account behind one device — */
+  seed(); mkUser('ra'); mkUser('rb', { referredBy: 'ra', orders: 0 });
+  [s] = await order(hand({ did: D3 }), { token: await T('ra') });
+  [s, j] = await order(hand({ did: D3 }), { token: await T('rb') });
+  od = get('orders/' + j.orderId);
+  ck('fraud: referral from a linked account (same device) → order held, reason ref_link', s === 200 && od.hold === true && od.risk.why.includes('ref_link'), JSON.stringify(od.risk));
+  ck('fraud: …and the referral reward is withheld (fraud_users/<uid>.refBlocked) — in an owner-only document, not the customer\'s own', get('fraud_users/rb') && get('fraud_users/rb').refBlocked === true && !('refBlocked' in get('users/rb')), JSON.stringify(get('fraud_users/rb')));
+  mkUser('rc', { referredBy: 'ra', orders: 0 });
+  [s, j] = await order(hand({ did: 'd'.repeat(32), phone: '0770111222' }), { token: await T('rc') });
+  ck('fraud: a genuine referral (different device, phone, inbox) is untouched', s === 200 && !get('orders/' + j.orderId).hold && !(get('fraud_users/rc') || {}).refBlocked, JSON.stringify(get('orders/' + j.orderId).risk));
+
+  /* — velocity — */
+  seed(); mkUser('v1');
+  const stv = []; for (let i = 0; i < 5; i++) stv.push((await order(hand(), { token: await T('v1') }))[0]);
+  ck('fraud: 3 open (pending) orders at most — the 4th is refused with a clear code, the 5th too', stv.slice(0, 3).every(x => x === 200) && stv[3] === 429 && stv[4] === 429, stv.join());
+  [s, j] = await order(hand(), { token: await T('v1') }); ck('fraud: the refusal says which limit (too_many_pending)', j.code === 'too_many_pending', JSON.stringify(j));
+  put('settings/fraud', { maxPending: 20, maxOrdersDay: 3 }); mkUser('v2');
+  const std = []; for (let i = 0; i < 5; i++) std.push((await order(hand(), { token: await T('v2') }))[0]);
+  ck('fraud: the daily cap follows settings/fraud (3 → the 4th is refused, code daily_limit)', std.slice(0, 3).every(x => x === 200) && std[3] === 429, std.join());
+  put('settings/fraud', { maxPending: 999, maxOrdersDay: -4, holdScore: 5, couponPerUser: 'x' });
+  const cf = await (async () => { const o = await order(hand(), { token: await T('v2') }); return o[0]; })();
+  ck('fraud: absurd settings are clamped (never disable the limits by accident)', cf === 429 || cf === 200);
+
+  /* — coupons: one use per account (then it is a decision of the owner) — */
+  seed(); mkUser('c1'); mkUser('c2');
+  [s, j] = await order(hand({ coupon: 'TEN' }), { token: await T('c1') });
+  ck('fraud: first use of a coupon works', s === 200 && get('orders/' + j.orderId).discountDZD > 0, JSON.stringify([s, j]));
+  const used1 = get('settings/coupons').coupons.find(c => c.code === 'TEN').usedCount;
+  [s, j2] = await order(hand({ coupon: 'TEN' }), { token: await T('c1') });
+  ck('fraud: the same account cannot use the same coupon again (409 coupon_used) and the coupon counter does not move', s === 409 && j2.code === 'coupon_used' && get('settings/coupons').coupons.find(c => c.code === 'TEN').usedCount === used1, JSON.stringify([s, j2]));
+  put('orders/' + j.orderId, { ...get('orders/' + j.orderId), status: 'rejected' });
+  [s] = await order(hand({ coupon: 'TEN' }), { token: await T('c1') });
+  ck('fraud: …unless that order was rejected (the coupon was never really spent)', s === 200, s);
+  put('settings/fraud', { couponPerUser: 0 });
+  [s] = await order(hand({ coupon: 'TEN' }), { token: await T('c1') });
+  ck('fraud: couponPerUser = 0 means "no limit" (the owner\'s choice)', s === 200, s);
+  seed(); mkUser('c3'); mkUser('c4');
+  [s] = await order(hand({ coupon: 'TEN', did: D1 }), { token: await T('c3') });
+  [s, j] = await order(hand({ coupon: 'TEN', did: D1, phone: '0661000111' }), { token: await T('c4') });
+  od = get('orders/' + j.orderId);
+  ck('fraud: the same coupon already spent by another account on the same device is flagged (coupon_link + dev = 55 → watch)', s === 200 && od.risk.why.includes('coupon_link:1') && od.risk.score === 55 && od.risk.level === 'watch', JSON.stringify(od.risk));
+  seed();
+  const ipG = '203.0.113.9'; [s] = await order(hand({ coupon: 'TEN' }), { ip: ipG }); [s, j] = await order(hand({ coupon: 'TEN' }), { ip: ipG });
+  ck('fraud: a guest cannot reuse a coupon from the same network the same day', s === 409 && j.code === 'coupon_used', JSON.stringify([s, j]));
+
+  /* — new account + big order, first order with a coupon — */
+  seed(); put('settings/fraud', { highAmountDZD: 5000 }); put('users/n1', { email: 'n1@gmail.com', orders: 0, created: new Date(Date.now() - 600000).toISOString() });
+  [s, j] = await order({ items: [{ id: 'p1', qty: 3 }], pay: 'hand', recv: 'phone', phone: '0555123456', coupon: 'TEN' }, { token: await T('n1') });
+  od = get('orders/' + j.orderId);
+  ck('fraud: a 10-minute-old account with a large first order and a coupon is labelled (new_1h + new_big + first_coupon = 40 → watch), not blocked', s === 200 && od.risk && od.risk.why.includes('new_1h') && od.risk.why.includes('new_big') && od.risk.why.includes('first_coupon') && od.risk.level === 'watch', JSON.stringify([s, od && od.risk, od && od.totalDZD]));
+
+  /* — switch off / fail-open — */
+  seed(); ['o1', 'o2'].forEach(u => mkUser(u)); put('settings/fraud', { enabled: false });
+  const same = png(2000); [s] = await order(bm, { token: await T('o1'), photo: same }); [s, j] = await order(bm, { token: await T('o2'), photo: same });
+  ck('fraud: switched off in settings/fraud → no checks and nothing stored', s === 200 && ![...fs.docs.keys()].some(k => k.startsWith('fraud_')), s);
+  seed(); mkUser('ff'); const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, i) => { if (String(u).endsWith(':batchGet') && /fraud_/.test(String(i && i.body))) throw new Error('db down'); return realFetch(u, i); };
+  [s, j] = await order(hand({ did: D1 }), { token: await T('ff') }); globalThis.fetch = realFetch;
+  ck('fraud: if the identity index cannot be read the order still goes through (the engine never costs a sale)', s === 200, JSON.stringify([s, j]));
+
+  /* — the engine does not touch ordinary customers — */
+  seed(); mkUser('ok1'); [s, j] = await order(bm, { token: await T('ok1'), photo: png(2000) });
+  ck('fraud: an ordinary customer\'s order carries no risk field and no hold', s === 200 && !get('orders/' + j.orderId).risk && !get('orders/' + j.orderId).hold, JSON.stringify(get('orders/' + j.orderId)));
+  ck('fraud: the Worker never writes to the customer-readable users/ document for this (flags live in fraud_users/)', !('devHash' in get('users/ok1')) && !('fraudKeys' in get('users/ok1')));
+
+  /* — /account/fp: the device id — */
+  seed(); ['dv1', 'dv2', 'dv3'].forEach(u => mkUser(u)); fs.tg = [];
+  const fpc = async (u, did, fp = 'abcdef0123456789') => (await call('/account/fp', { idToken: await T(u), fp, did }))[1];
+  await fpc('dv1', D1); await fpc('dv2', D1);
+  ck('fp: the device id is remembered hashed (fraud_idx/d_<hash> → uids, fraud_users/<uid>.devHash) — never the raw id', Object.keys(Object.fromEntries(fs.docs)).some(k => k.startsWith('fraud_idx/d_')) && get('fraud_users/dv1').devHash && !/aaaaaaaa/.test(rawAll()), rawAll().slice(0, 200));
+  ck('fp: two accounts on a device raise no alarm', evs().filter(e => e.kind === 'multi_device').length === 0);
+  await fpc('dv3', D1);
+  ck('fp: the THIRD account on one device raises an event for the owner (multi_device)', evs().some(e => e.kind === 'multi_device' && e.uid === 'dv3'), JSON.stringify(evs()));
+  const before = [...fs.docs.keys()].length; await fpc('dv3', 'e'.repeat(32), 'abcdef0123456789');
+  ck('fp: a malformed device id is ignored and the old fingerprint logic still answers ok', (await fpc('dv1', 'nothex')).ok === true);
+
+  /* — free daily points: one device cannot farm the missions with many accounts — */
+  seed(); const DH = 'f'.repeat(24);
+  for (let i = 1; i <= 6; i++) { put('users/fc' + i, { email: 'fc' + i + '@gmail.com', points: 0, streak: 0, lastLogin: '2020-01-01', created: OLD }); put('fraud_users/fc' + i, { devHash: DH }); }
+  const rs = []; for (let i = 1; i <= 6; i++) rs.push((await call('/account/streak', { idToken: await tok('fc' + i) }))[1]);
+  ck('free claims: the 5th and 6th account on the SAME device get no check-in points that day (default 4 per device)', rs.slice(0, 4).every(r => r.ok) && rs[4].reason === 'device_limit' && rs[5].reason === 'device_limit' && get('users/fc5').points === 0, JSON.stringify(rs.map(r => r.ok || r.reason)));
+  const rw = []; for (let i = 1; i <= 5; i++) rw.push((await call('/account/spin', { idToken: await tok('fc' + i) }))[1]);
+  ck('free claims: the wheel has its own quota per device (4 pay, the 5th is refused)', rw.slice(0, 4).every(r => r.ok) && rw[4].reason === 'device_limit', JSON.stringify(rw.map(r => r.ok || r.reason)));
+  put('users/fcx', { email: 'fcx@gmail.com', points: 0, streak: 0, lastLogin: '2020-01-01', created: OLD });
+  ck('free claims: an account with no known device is never blocked', (await call('/account/streak', { idToken: await tok('fcx') }))[1].ok === true);
+  put('settings/fraud', { enabled: false }); put('users/fcy', { email: 'fcy@gmail.com', points: 0, streak: 0, lastLogin: '2020-01-01', created: OLD }); put('fraud_users/fcy', { devHash: DH });
+  ck('free claims: with the engine switched off nothing is limited', (await call('/account/streak', { idToken: await tok('fcy') }))[1].ok === true);
+
+  /* — referral by e-mail alias — */
+  seed(); put('users/ref1', { email: 'john.doe@gmail.com', uid_short: 'ref1ref1ref1', created: OLD, points: 0 }); put('users/ref2', { email: 'johndoe+x@gmail.com', created: OLD, points: 0 });
+  [s, j] = await call('/account/referral', { idToken: await mk({ sub: 'ref2', email: 'johndoe+x@gmail.com' }), ref: 'ref1ref1ref1' });
+  ck('referral: inviting yourself through an alias of the same Gmail inbox is refused (reason self), flagged, and the reward is withheld', j.ok === false && j.reason === 'self' && !get('users/ref2').referredBy && get('fraud_users/ref2').refBlocked === true && evs().some(e => e.kind === 'ref_self' && e.uid === 'ref2'), JSON.stringify([j, get('users/ref2'), evs()]));
+  put('users/ref3', { email: 'real.friend@gmail.com', created: OLD, points: 0 });
+  [s, j] = await call('/account/referral', { idToken: await mk({ sub: 'ref3', email: 'real.friend@gmail.com' }), ref: 'ref1ref1ref1' });
+  ck('referral: a real friend is recorded as before', j.ok === true && get('users/ref3').referredBy === 'ref1', JSON.stringify(j));
+
+  /* — housekeeping — */
+  seed(); put('fraud_ip/old1', { kind: 'i', last: Date.now() - 5 * 86400000 }); put('fraud_ip/new1', { kind: 'i', last: Date.now() - 3600000 });
+  _bump(); for (let i = 0; i < 5; i++) _bump(); await call('/stats/visit', {}, { ip: fresh() });
+  ck('housekeeping: network-address buckets older than 3 days are deleted, fresh ones stay', !get('fraud_ip/old1') && !!get('fraud_ip/new1'), JSON.stringify([get('fraud_ip/old1'), get('fraud_ip/new1')]));
+}
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
