@@ -219,7 +219,7 @@ const T={
     t_star_select:'اختر النجوم',t_rating_done:'شكراً!',
     t_choose_prod:'اختر منتجاً أولاً',
     t_maintenance:'الموقع في وضع الصيانة. نعود قريباً',
-    t_error:'حدث خطأ',t_banned:'تم تعليق حسابك.',t_email_dup:'هذا البريد (أو صيغة أخرى منه) مسجّل بالفعل. سجّل الدخول بحسابك الأول أو استعد كلمة المرور.',t_pts_paused:'نظام النقاط متوقف مؤقتاً للتطوير. نقاطك محفوظة وسيعود قريباً.',rw_paused:'نظام النقاط متوقف مؤقتاً للتطوير. نقاطك محفوظة بالكامل، ولن تُمنح نقاط ولا يمكن استبدال المكافآت حتى يعود.',t_email_dup_login:'هذا البريد مسجّل بحساب سابق. سجّل الدخول به أو استعد كلمة المرور.',t_email_bad:'هذا البريد غير صالح أو نطاقه لا يستقبل رسائل. تأكد من كتابته ثم أعد المحاولة.',t_email_typo:'تأكد من البريد، هل تقصد:',t_email_disp:'لا نقبل البريد المؤقت. استخدم بريدك الحقيقي.',
+    t_error:'حدث خطأ',t_receipt_used:'صورة الوصل هذه استُخدمت من قبل في طلب آخر. أرفق وصل التحويل الخاص بهذا الطلب.',t_too_many_pending:'لديك عدة طلبات قيد المراجعة. انتظر معالجتها قبل إرسال طلب جديد.',t_daily_limit:'بلغت الحد اليومي للطلبات. حاول غداً أو تواصل معنا.',t_coupon_used:'استخدمتَ هذا الكوبون من قبل على حسابك.',t_device_limit:'بلغ هذا الجهاز الحد اليومي للنقاط المجانية.',t_banned:'تم تعليق حسابك.',t_email_dup:'هذا البريد (أو صيغة أخرى منه) مسجّل بالفعل. سجّل الدخول بحسابك الأول أو استعد كلمة المرور.',t_pts_paused:'نظام النقاط متوقف مؤقتاً للتطوير. نقاطك محفوظة وسيعود قريباً.',rw_paused:'نظام النقاط متوقف مؤقتاً للتطوير. نقاطك محفوظة بالكامل، ولن تُمنح نقاط ولا يمكن استبدال المكافآت حتى يعود.',t_email_dup_login:'هذا البريد مسجّل بحساب سابق. سجّل الدخول به أو استعد كلمة المرور.',t_email_bad:'هذا البريد غير صالح أو نطاقه لا يستقبل رسائل. تأكد من كتابته ثم أعد المحاولة.',t_email_typo:'تأكد من البريد، هل تقصد:',t_email_disp:'لا نقبل البريد المؤقت. استخدم بريدك الحقيقي.',
     t_processing:'جاري المعالجة...',
   },
   en:{
@@ -360,7 +360,7 @@ const T={
     t_star_select:'Select stars',t_rating_done:'Thank you!',
     t_choose_prod:'Choose a product first',
     t_maintenance:'Site is under maintenance. Back soon',
-    t_error:'An error occurred',t_banned:'Your account has been suspended.',t_email_dup:'This email address (or another form of it) is already registered. Sign in to your first account or reset your password.',t_pts_paused:'The points system is paused for maintenance. Your points are safe and it will be back soon.',rw_paused:'The points system is paused for maintenance. Your points are fully safe; no points are earned and rewards cannot be redeemed until it is back.',t_email_dup_login:'This email already belongs to an earlier account. Sign in with it or reset your password.',t_email_bad:'This email address is not valid or its domain cannot receive mail. Check it and try again.',t_email_typo:'Check the address — did you mean:',t_email_disp:'Temporary mailboxes are not accepted. Use your real email address.',
+    t_error:'An error occurred',t_receipt_used:'This payment receipt was already used for another order. Please attach the receipt for this order.',t_too_many_pending:'You have several orders waiting for review. Please wait for them to be processed before sending a new one.',t_daily_limit:'You have reached the daily order limit. Try again tomorrow or contact us.',t_coupon_used:'You have already used this coupon on your account.',t_device_limit:'This device has reached its daily limit of free points.',t_banned:'Your account has been suspended.',t_email_dup:'This email address (or another form of it) is already registered. Sign in to your first account or reset your password.',t_pts_paused:'The points system is paused for maintenance. Your points are safe and it will be back soon.',rw_paused:'The points system is paused for maintenance. Your points are fully safe; no points are earned and rewards cannot be redeemed until it is back.',t_email_dup_login:'This email already belongs to an earlier account. Sign in with it or reset your password.',t_email_bad:'This email address is not valid or its domain cannot receive mail. Check it and try again.',t_email_typo:'Check the address — did you mean:',t_email_disp:'Temporary mailboxes are not accepted. Use your real email address.',
     t_processing:'Processing...',
   }
 };
@@ -1195,6 +1195,7 @@ async function shrinkReceipt(file){
   }catch(e){}
   return file;
 }
+const FRAUD_MSG={receipt_used:'t_receipt_used',too_many_pending:'t_too_many_pending',daily_limit:'t_daily_limit',coupon_used:'t_coupon_used'};
 window.submitOrder=async()=>{
   if(!RL.ok('order',3,60000)){toast(t('t_too_many'),'twarn');return;}
   const items=S.selProd?[{id:S.selProd.id,qty:1}]:S.cart.map(c=>({id:c.id,qty:c.qty||1}));
@@ -1212,16 +1213,18 @@ window.submitOrder=async()=>{
     if(!fi?.files?.length){toast(t('t_upload_receipt'),'terr');return;}
     const ok=await validImg(fi.files[0]);if(!ok){toast(t('t_img_invalid'),'terr');return;}
     if(S.recv==='phone'){if(!rP){toast(t('t_phone_required'),'terr');return;}data.phone=rP;}
-    data.name=name;files={photo:await shrinkReceipt(fi.files[0])};
+    data.name=name;data.rh=await fileHash(fi.files[0]);files={photo:await shrinkReceipt(fi.files[0])};
   }else{
     const phone=($('handPhone')?.value||'').trim().slice(0,20);
     if(!phone){toast(t('t_phone_required'),'terr');return;}
     data.phone=phone;
   }
+  data.did=getDeviceId();try{data.fp=(await getFingerprint()).slice(0,16);}catch(e){}
   setSubmitting(true);
   try{
     const r=await wkCall('/order/create',data,{form:true,files});
     if(r.data&&r.data.ok){await onOrderSuccess(r.data.orderId,r.data.total,r.data.product);}
+    else if(r.data&&FRAUD_MSG[r.data.code])toast(t(FRAUD_MSG[r.data.code]),'terr');   /* the engine's refusals say which rule (before the generic 429 branch) */
     else if(r.status===0)toast(t('t_conn_error'),'terr');
     else if(r.status===429)toast(t('t_too_many'),'twarn');
     else if(r.status===401){toast(t('t_login_first'),'terr');openM('authModal');}
@@ -1819,6 +1822,7 @@ window.doSpin=async function(){
     S.spinning=false;if(btn){btn.disabled=false;btn.style.opacity='1';}
     if(r.data&&r.data.reason==='paused'){S.pointsOff=true;toast(t('t_pts_paused'),'twarn');}
     else if(r.data&&r.data.reason==='wait'){LS.setItem('gq_lastSpin',String(Date.now()-(86400000-(r.data.remainingMs||86400000))));initSpinTimer();toast(t('t_spin_daily'),'twarn');}
+    else if(r.data&&r.data.reason==='device_limit')toast(t('t_device_limit'),'twarn');
     else toast(t('t_error'),'terr');
     return;
   }
@@ -1856,6 +1860,7 @@ window.claimStreak=async()=>{
     const btn=$('claimBtn');if(btn){btn.disabled=true;btn.style.opacity='.5';}
   }else if(r.data&&r.data.reason==='paused'){S.pointsOff=true;toast(t('t_pts_paused'),'twarn');}
   else if(r.data&&r.data.reason==='done'){S.udata.lastLogin=algiersDay();toast(t('t_streak_done'),'twarn');renderRewardsPage();}
+  else if(r.data&&r.data.reason==='device_limit')toast(t('t_device_limit'),'twarn');
   else toast(t('t_error'),'terr');
 };
 
@@ -2005,6 +2010,15 @@ async function processReferral(){
   else if(r.data&&(r.data.reason==='already'))LS.setItem(k,'1');
 }
 
+/* A random id this browser keeps (localStorage). Several ACCOUNTS behind one id = farming; the Worker stores it only hashed. Clearing storage makes a new id — it is a speed bump, not a lock. */
+function getDeviceId(){
+  try{let d=LS.getItem('gq_did');if(d&&/^[a-f0-9]{32}$/.test(d))return d;
+    const a=new Uint8Array(16);crypto.getRandomValues(a);d=Array.from(a).map(b=>b.toString(16).padStart(2,'0')).join('');LS.setItem('gq_did',d);return d;}catch(e){return '';}
+}
+/* SHA-256 of the receipt file exactly as the customer picked it (before it is shrunk): the same screenshot re-sent from another phone/browser still matches. */
+async function fileHash(file){
+  try{if(!file||file.size>8*1024*1024)return '';const b=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('');}catch(e){return '';}
+}
 async function getFingerprint(){
   const data=[navigator.userAgent,navigator.language,screen.width,screen.height,Intl.DateTimeFormat().resolvedOptions().timeZone,navigator.hardwareConcurrency||'',navigator.deviceMemory||''].join('|');
   const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(data));
@@ -2013,7 +2027,7 @@ async function getFingerprint(){
 
 async function checkAbuse(){
   if(!S.user)return;
-  try{const fp=await getFingerprint();wkCall('/account/fp',{fp:fp.slice(0,16)});}catch(e){}
+  try{const fp=await getFingerprint();wkCall('/account/fp',{fp:fp.slice(0,16),did:getDeviceId()});}catch(e){}
 }
 
 /* ══════════════════════════════════════════
