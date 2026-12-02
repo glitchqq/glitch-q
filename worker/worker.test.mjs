@@ -101,7 +101,7 @@ globalThis.fetch = async (url, init = {}) => {
       const q = JSON.parse(init.body).structuredQuery; const col = q.from[0].collectionId;
       let rows = [...fs.docs.entries()].filter(([p]) => p.startsWith(col + '/') && p.split('/').length === 2).map(([p, d]) => ({ p, d, o: Object.fromEntries(Object.entries(d.fields).map(([k, v]) => [k, D(v)])) }));
       const fl = q.where ? (q.where.compositeFilter ? q.where.compositeFilter.filters : [q.where]) : [];
-      for (const f of fl) { const { field, op, value } = f.fieldFilter; const fv = D(value); if (op === 'EQUAL') rows = rows.filter(r => r.o[field.fieldPath] === fv); else if (op === 'ARRAY_CONTAINS_ANY') rows = rows.filter(r => Array.isArray(r.o[field.fieldPath]) && r.o[field.fieldPath].some(x => fv.includes(x))); else if (op === 'GREATER_THAN') rows = rows.filter(r => Number(r.o[field.fieldPath]) > fv); else if (op === 'LESS_THAN') rows = rows.filter(r => Number(r.o[field.fieldPath]) < fv); else throw new Error('op'); }
+      for (const f of fl) { const { field, op, value } = f.fieldFilter; const fv = D(value); if (op === 'EQUAL') rows = rows.filter(r => r.o[field.fieldPath] === fv); else if (op === 'ARRAY_CONTAINS_ANY') rows = rows.filter(r => Array.isArray(r.o[field.fieldPath]) && r.o[field.fieldPath].some(x => fv.includes(x))); else if (op === 'GREATER_THAN') rows = rows.filter(r => Number(r.o[field.fieldPath]) > fv); else if (op === 'LESS_THAN') rows = rows.filter(r => { const x = r.o[field.fieldPath]; return typeof fv === 'string' && /^\d{4}-/.test(fv) ? typeof x === 'string' && Date.parse(x) < Date.parse(fv) : Number(x) < fv; }); else throw new Error('op'); }
       if (q.orderBy) { const { field, direction } = q.orderBy[0]; rows.sort((a, b) => (direction === 'DESCENDING' ? -1 : 1) * ((a.o[field.fieldPath] || 0) - (b.o[field.fieldPath] || 0))); }
       rows = rows.slice(0, q.limit || 100);
       return J(rows.length ? rows.map(r => ({ document: docJson(r.p, r.d) })) : [{ readTime: 'x' }]);
@@ -1029,7 +1029,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
 
   /* — delete a customer — */
   seed(); fs.authDel = []; fs.tg = [];
-  mkUser('du1', 'du@x.com', { points: 80 }); put('banned_users/du1', { reason: 'x' }); put('orders/o_du', { userId: 'du1', product: 'P', status: 'done' });
+  mkUser('du1', 'du@x.com', { points: 80 }); put('banned_users/du1', { reason: 'x' }); put('fraud_users/du1', { fraudKeys: ['d_abc'], devHash: 'abc' }); put('orders/o_du', { userId: 'du1', product: 'P', status: 'done' });
   await reg('du1', 'du@x.com');
   const dk = keys().length;
   const del = async (o, t) => call('/admin/delete-user', { idToken: t === undefined ? await adminTok() : t, ...o });
@@ -1047,6 +1047,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   [s, j] = await del({ uid: 'du1', confirm: 'DU@x.com ' });
   ck('delete user: success → sign-in deleted, profile and registry entry removed, old ban removed', s === 200 && j.authDeleted === true && fs.authDel.includes('du1') && !get('users/du1') && !get('banned_users/du1') && keys().length === dk - 1, JSON.stringify([s, j, keys().length, dk]));
   ck('delete user: the customer\'s orders are kept (accounting)', !!get('orders/o_du'));
+  ck('delete user: his fraud-prevention flags (fraud_users) go with the account', !get('fraud_users/du1'));
   ck('delete user: an audit entry is written (admin_log) and the owner is told on Telegram', [...fs.docs.keys()].some(k => k.startsWith('admin_log/')) && fs.tg.some(x => x.text.includes('Account deleted') && x.text.includes('du1')), JSON.stringify(fs.tg.map(x => x.text)));
   mkUser('du2', 'du2@x.com'); fs.failAuthDel = 'PERMISSION_DENIED';
   [s, j] = await del({ uid: 'du2', confirm: 'du2@x.com', dataOnly: true }); fs.failAuthDel = '';
@@ -1949,6 +1950,12 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   seed(); put('fraud_ip/old1', { kind: 'i', last: Date.now() - 5 * 86400000 }); put('fraud_ip/new1', { kind: 'i', last: Date.now() - 3600000 });
   _bump(); for (let i = 0; i < 5; i++) _bump(); await call('/stats/visit', {}, { ip: fresh() });
   ck('housekeeping: network-address buckets older than 3 days are deleted, fresh ones stay', !get('fraud_ip/old1') && !!get('fraud_ip/new1'), JSON.stringify([get('fraud_ip/old1'), get('fraud_ip/new1')]));
+  seed(); const DAY = 86400000, iso = d => new Date(Date.now() - d * DAY).toISOString();
+  put('fraud_events/evOld', { kind: 'order_hold', status: 'open', ts: iso(130) }); put('fraud_events/evNew', { kind: 'order_hold', status: 'open', ts: iso(10) });
+  put('fraud_receipts/rcOld', { uid: 'x', ts: iso(420) }); put('fraud_receipts/rcNew', { uid: 'x', ts: iso(30) });
+  put('fraud_idx/d_old', { kind: 'd', uids: ['a'], last: Date.now() - 410 * DAY }); put('fraud_idx/d_new', { kind: 'd', uids: ['a'], last: Date.now() - 20 * DAY });
+  _bump(); for (let i = 0; i < 5; i++) _bump(); await call('/stats/visit', {}, { ip: fresh() });
+  ck('housekeeping: alerts older than 120 days, receipt fingerprints and device/phone links older than ~13 months are deleted; newer ones stay (retention promised in the privacy policy)', !get('fraud_events/evOld') && !!get('fraud_events/evNew') && !get('fraud_receipts/rcOld') && !!get('fraud_receipts/rcNew') && !get('fraud_idx/d_old') && !!get('fraud_idx/d_new'), JSON.stringify([get('fraud_events/evOld'), get('fraud_receipts/rcOld'), get('fraud_idx/d_old')]));
 }
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');

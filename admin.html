@@ -241,6 +241,10 @@ kbd{font-family:var(--f);font-size:10.5px;font-weight:600;color:var(--dim);borde
 .prod-thumb-ps{background:#0F1A3C;color:#35E0F2}
 .prod-thumb-plus{background:#271D08;color:#F4B63E}
 .prod-thumb-game{background:#0C2528;color:#35E0F2}
+.fr-why{margin:6px 0 0;padding:0;list-style:none;font-size:12px;color:var(--red);line-height:1.8}
+.fr-why li::before{content:"•";margin-inline-end:6px}
+.fr-note{font-size:12px;margin-top:6px;line-height:1.7}
+.fr-card{border-color:rgba(255,92,108,.4)}
 .abuse-item{background:rgba(255,92,108,.06);border:1px solid rgba(255,92,108,.28);border-radius:2px;padding:14px;margin-bottom:10px}
 .abuse-header{display:flex;align-items:center;gap:10px;margin-bottom:8px}
 .abuse-high{background:rgba(255,92,108,.16);color:var(--red);padding:2px 8px;border-radius:2px;font-size:11px;font-weight:700}
@@ -486,7 +490,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
       <button class="sb-item" onclick="switchTab('newsletter')"><i class="fa-solid fa-envelope"></i> النشرة البريدية</button>
       <div class="sb-section">الدعم والأمان</div>
       <button class="sb-item" onclick="switchTab('reports')"><i class="fa-solid fa-flag"></i> البلاغات <span class="sb-badge" id="sbReportBadge" style="background:var(--red)">0</span></button>
-      <button class="sb-item" onclick="switchTab('abuse')"><i class="fa-solid fa-shield-halved"></i> مكافحة الاحتيال</button>
+      <button class="sb-item" onclick="switchTab('abuse')"><i class="fa-solid fa-shield-halved"></i> مكافحة الاحتيال <span class="sb-badge" id="sbFraudBadge" style="background:var(--red);color:#fff;display:none">0</span></button>
       <div class="sb-section">الإعدادات</div>
       <button class="sb-item" onclick="switchTab('faq')"><i class="fa-solid fa-circle-question"></i> الأسئلة الشائعة</button>
       <button class="sb-item" onclick="switchTab('send')"><i class="fa-solid fa-paper-plane"></i> إرسال كود يدوي</button>
@@ -974,6 +978,45 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 
       <!-- ABUSE -->
       <div id="tab-abuse" class="tab-panel">
+        <div id="frCenter">
+          <div class="stats-row" id="frStats"></div>
+          <div class="sec">
+            <div class="sec-title" style="color:var(--red)"><i class="fa-solid fa-hand"></i> طلبات محجوزة تنتظر قرارك</div>
+            <p class="pf-hint" style="margin-bottom:10px">النظام لا يرفض طلباً مشكوكاً فيه من تلقاء نفسه (قد يكون زبوناً حقيقياً) — بل <b>يحجزه</b> ولا يسمح بإرسال الكود قبل أن تؤكد. الخطوة الوحيدة التي تكشف وصلاً مُعدَّلاً هي أن تتأكد بنفسك أن المبلغ وصل في BaridiMob: النظام يكشف الوصل المكرر والحسابات المرتبطة، لكنه لا يستطيع كشف صورة جرى تعديلها.</p>
+            <div id="frHeld" class="card-list"></div>
+          </div>
+          <div class="sec">
+            <div class="sec-title"><i class="fa-solid fa-triangle-exclamation"></i> تنبيهات مفتوحة</div>
+            <div id="frEvents" class="card-list"></div>
+          </div>
+          <div class="sec">
+            <div class="sec-title"><i class="fa-solid fa-sliders"></i> درجة الصرامة</div>
+            <div class="toggle-wrap" style="margin-bottom:12px">
+              <label class="toggle"><input type="checkbox" id="frOn" aria-label="تفعيل مكافحة الاحتيال"><span class="toggle-sl"></span></label>
+              <span class="toggle-lbl">تفعيل نظام مكافحة الاحتيال (يُنصح بإبقائه مفعّلاً)</span>
+            </div>
+            <div class="form-row">
+              <div style="flex:1"><label class="form-label" for="frHold">حدّ الحجز (من 100)</label><input type="number" id="frHold" class="adm-inp" min="30" max="100"></div>
+              <div style="flex:1"><label class="form-label" for="frWatch">حدّ المراقبة (من 100)</label><input type="number" id="frWatch" class="adm-inp" min="10" max="90"></div>
+              <div style="flex:1"><label class="form-label" for="frBig">«طلب كبير» لحساب جديد (دج)</label><input type="number" id="frBig" class="adm-inp" min="1000" max="1000000"></div>
+            </div>
+            <div class="form-row">
+              <div style="flex:1"><label class="form-label" for="frPend">أقصى طلبات مفتوحة للحساب</label><input type="number" id="frPend" class="adm-inp" min="1" max="20"></div>
+              <div style="flex:1"><label class="form-label" for="frDay">أقصى طلبات للحساب يومياً</label><input type="number" id="frDay" class="adm-inp" min="1" max="100"></div>
+              <div style="flex:1"><label class="form-label" for="frIp">أقصى طلبات للشبكة الواحدة يومياً</label><input type="number" id="frIp" class="adm-inp" min="3" max="500"></div>
+            </div>
+            <div class="form-row">
+              <div style="flex:1"><label class="form-label" for="frCoupon">استخدامات الكوبون للحساب (0 = بلا حد)</label><input type="number" id="frCoupon" class="adm-inp" min="0" max="50"></div>
+              <div style="flex:1"><label class="form-label" for="frFree">حسابات لكل جهاز تأخذ النقاط المجانية يومياً</label><input type="number" id="frFree" class="adm-inp" min="1" max="50"></div>
+            </div>
+            <p class="pf-hint" style="margin:6px 0 10px">الإشارات القوية (نفس الجهاز، الهاتف، صندوق البريد، وصل مكرر) تضيف درجات كبيرة؛ الضعيفة (الشبكة، البصمة) تضيف قليلاً فقط حتى لا يُظلَم زبائن يتشاركون واي فاي. كل المعرّفات تُخزَّن مشفّرة (هاش) ولا يُحفظ رقم هاتف أو IP خام.</p>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <button class="btn btn-c" onclick="frSaveCfg()"><i class="fa-solid fa-floppy-disk"></i> حفظ</button>
+              <button class="btn btn-o" onclick="frResetCfg()"><i class="fa-solid fa-rotate-left"></i> القيم الافتراضية</button>
+              <span class="pf-hint" id="frCfgMsg" role="status"></span>
+            </div>
+          </div>
+        </div>
         <div class="sec">
           <div class="sec-title"><i class="fa-solid fa-shield-halved"></i> مكافحة الاحتيال والتلاعب</div>
           <div id="abuseList" class="card-list"></div>
@@ -1235,5 +1278,6 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 <script src="econ.js" defer></script>
 <script src="admin.js" defer></script>
 <script src="admin-eco.js" defer></script>
+<script src="admin-fraud.js" defer></script>
 </body>
 </html>

@@ -1726,8 +1726,14 @@ async function maybeTick(env) {
   _tickAt = now;
   try {
     if (!(await dHit(env, 'fraudpurge', 1, 3600))) {
-      const old = await fsQuery(env, 'fraud_ip', { filters: [['last', 'LESS_THAN', now - 3 * 86400000]], limit: 100 });
-      if (old.length) await fsCommit(env, old.map(r => fsWrite(env, `fraud_ip/${r.id}`, { delete: true })));
+      // retention (stated in the privacy policy): network buckets 3 days · alerts 120 days · receipt and device/phone/inbox links ~13 months
+      const ago = d => now - d * 86400000;
+      for (const [coll, field, val] of [['fraud_ip', 'last', ago(3)], ['fraud_events', 'ts', new Date(ago(120))], ['fraud_receipts', 'ts', new Date(ago(400))], ['fraud_idx', 'last', ago(400)]]) {
+        try {
+          const old = await fsQuery(env, coll, { filters: [[field, 'LESS_THAN', val]], limit: 100 });
+          if (old.length) await fsCommit(env, old.map(r => fsWrite(env, `${coll}/${r.id}`, { delete: true })));
+        } catch (e) { console.error('FRAUD_PURGE_FAIL ' + coll + ' ' + e.message); }
+      }
     }
   } catch (e) { console.error('FRAUD_PURGE_FAIL ' + e.message); }
   if (await dHit(env, 'rettick', 1, 600)) return;
@@ -2617,7 +2623,7 @@ async function handleAdminDeleteUser(request, env, cors) {
     if (!del.ok) return json({ error: 'auth_delete_failed', detail: del.code }, 502, cors);
     authDeleted = true;
   }
-  const writes = [fsWrite(env, `users/${uid}`, { delete: true })];
+  const writes = [fsWrite(env, `users/${uid}`, { delete: true }), fsWrite(env, `fraud_users/${uid}`, { delete: true })];
   if (dataOnly) writes.push(fsWrite(env, `banned_users/${uid}`, { fields: { reason: 'حساب محذوف', date: dzDate(), until: 0 } }));
   else writes.push(fsWrite(env, `banned_users/${uid}`, { delete: true }));
   if (email) {
