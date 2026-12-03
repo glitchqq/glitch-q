@@ -241,6 +241,9 @@ kbd{font-family:var(--f);font-size:10.5px;font-weight:600;color:var(--dim);borde
 .prod-thumb-ps{background:#0F1A3C;color:#35E0F2}
 .prod-thumb-plus{background:#271D08;color:#F4B63E}
 .prod-thumb-game{background:#0C2528;color:#35E0F2}
+.ai-box{border:1px solid rgba(155,107,255,.35);background:rgba(155,107,255,.06);padding:12px 14px;margin-bottom:16px;border-radius:2px}
+.ai-head{font-weight:700;font-size:13.5px;margin-bottom:8px;color:var(--text)}.ai-head i{color:#B692FF;margin-inline-end:6px}
+.ai-msg{margin-top:8px;font-size:12.5px;line-height:1.8;color:var(--mid)}.ai-msg.bad{color:var(--red)}.ai-msg.warn{color:#FFBE46}.ai-msg.ok{color:#28C88A}
 .fr-why{margin:6px 0 0;padding:0;list-style:none;font-size:12px;color:var(--red);line-height:1.8}
 .fr-why li::before{content:"•";margin-inline-end:6px}
 .fr-note{font-size:12px;margin-top:6px;line-height:1.7}
@@ -924,6 +927,18 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
       <div id="tab-newsletter" class="tab-panel">
         <div class="sec" id="nlComposer">
           <div class="sec-title"><i class="fa-solid fa-pen-to-square"></i> اكتب نشرة جديدة</div>
+          <div class="ai-box" id="aiNlBox">
+            <div class="ai-head"><i class="fa-solid fa-wand-magic-sparkles"></i> مساعد الكتابة (ذكاء اصطناعي)</div>
+            <label class="form-label" for="aiNlBrief">اكتب عنوان النشرة أو صِفها بكلماتك</label>
+            <textarea id="aiNlBrief" class="adm-inp" rows="3" maxlength="1500" style="min-height:70px;resize:vertical" placeholder="مثال: عرض نهاية الأسبوع على بطاقات 20€ و50€، التسليم خلال دقائق&#10;أو للتعديل: «اجعل النص أقصر وأكثر حماساً» / «ترجمه للإنجليزية»"></textarea>
+            <div class="form-row" style="align-items:flex-end;margin-top:8px">
+              <div style="flex:1"><label class="form-label" for="aiNlLang">لغة الكتابة</label><select id="aiNlLang" class="adm-sel" style="margin:0"><option value="ar">العربية</option><option value="en">English</option></select></div>
+              <div style="flex:2"><div class="toggle-wrap" style="margin:0"><label class="toggle"><input type="checkbox" id="aiNlCur" aria-label="ابدأ من النص الحالي"><span class="toggle-sl"></span></label><span class="toggle-lbl">ابدأ من النص الموجود أدناه (للتعديل أو الترجمة)</span></div></div>
+              <button class="btn btn-c" id="aiNlBtn" onclick="aiDraft('newsletter')"><i class="fa-solid fa-wand-magic-sparkles"></i> اكتب المسودة</button>
+            </div>
+            <div class="pf-hint" style="margin-top:8px">هذه <b>مسودة فقط</b>: لا يُرسَل شيء ولا يُغيَّر شيء في المتجر. تراجعها وتعدّلها، ثم تعاين وترسل تجربة لبريدك، وأنت من يضغط «إرسال». الذكاء الاصطناعي لا يضيف روابط ولا يعرف أسعارك: <b>راجع كل رقم</b> قبل الإرسال.</div>
+            <div id="aiNlMsg" class="ai-msg" role="status"></div>
+          </div>
           <label class="form-label" for="nlSubject">عنوان الرسالة <span class="pf-hint" style="display:inline">(يظهر كموضوع وكعنوان كبير)</span></label>
           <input type="text" id="nlSubject" class="adm-inp" maxlength="120" placeholder="مثال: عرض نهاية الأسبوع على بطاقات PlayStation" oninput="nlDirty()">
           <label class="form-label" for="nlPre" style="margin-top:12px">سطر المعاينة <span class="pf-hint" style="display:inline">(اختياري — يظهر بجانب الموضوع في قائمة البريد)</span></label>
@@ -1080,6 +1095,15 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
         </div>
         <div class="sec">
           <div class="sec-title"><i class="fa-solid fa-bullhorn"></i> إرسال إشعار جماعي</div>
+          <div class="ai-box" id="aiNBox" style="margin-bottom:12px">
+            <div class="ai-head"><i class="fa-solid fa-wand-magic-sparkles"></i> مساعد الكتابة</div>
+            <div class="form-row" style="align-items:flex-end">
+              <div style="flex:3"><input type="text" id="aiNBrief" class="adm-inp" maxlength="1500" style="margin:0" placeholder="صف الإشعار: مثال: عرض اليوم على بطاقات 20€" aria-label="وصف الإشعار"></div>
+              <div style="flex:1"><select id="aiNLang" class="adm-sel" style="margin:0" aria-label="لغة الكتابة"><option value="ar">العربية</option><option value="en">English</option></select></div>
+              <button class="btn btn-c" id="aiNBtn" onclick="aiDraft('notice')"><i class="fa-solid fa-wand-magic-sparkles"></i> اقترح</button>
+            </div>
+            <div id="aiNMsg" class="ai-msg" role="status"></div>
+          </div>
           <label class="form-label">عنوان الإشعار</label>
           <input type="text" id="bcTitle" class="adm-inp" placeholder="عرض خاص">
           <label class="form-label">نص الإشعار</label>

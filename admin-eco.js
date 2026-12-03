@@ -503,6 +503,40 @@ async function nlSend(){
   nlGate();
 }
 window.nlDirty=nlDirty;window.nlPreview=nlPreview;window.nlTest=nlTest;window.nlSend=nlSend;
+/* ══ AI writing assistant (Worker /admin/ai/draft, owner only) ══
+   It only PROPOSES text: the answer is put into the editor's fields and nothing is sent or saved. A new text is a new campaign, so the
+   «send a test first» rule applies to it as to anything the owner types. Messages are written with textContent (nothing from the server becomes markup). */
+const AI_ERR={ai_not_configured:'المساعد غير مُفعّل بعد. في Cloudflare ← Workers ← glitchq-proxy ← Settings ← Bindings ← Add ← Workers AI، وسمِّ المتغيّر AI (مجاني ضمن حدّ يومي) — أو أضف سرّاً باسم ANTHROPIC_API_KEY لجودة أعلى (مدفوع بالاستخدام). ثم انشر الـWorker من جديد.',ai_daily_limit:'بلغت الحدّ اليومي للمسودات. جرّب غداً أو ارفع AI_DAILY_MAX في إعدادات الـWorker.','Too many requests':'محاولات كثيرة، انتظر دقيقة.',ai_failed:'تعذّر على الذكاء الاصطناعي الرد الآن. أعد المحاولة بعد قليل.',ai_bad_output:'جاءت إجابة غير صالحة. أعد المحاولة أو غيّر الوصف قليلاً.','Brief too short':'الوصف قصير جداً.',Forbidden:'غير مصرح'};
+function aiSay(id,text,cls){const el=document.getElementById(id);if(!el)return;el.className='ai-msg'+(cls?' '+cls:'');el.textContent=text;}
+async function aiDraft(kind){
+  kind=kind==='notice'?'notice':'newsletter';
+  const P=kind==='notice'?{b:'aiNBrief',l:'aiNLang',btn:'aiNBtn',m:'aiNMsg'}:{b:'aiNlBrief',l:'aiNlLang',btn:'aiNlBtn',m:'aiNlMsg'};
+  const brief=(document.getElementById(P.b).value||'').trim(),btn=document.getElementById(P.btn);
+  if(brief.replace(/\s+/g,'').length<5){aiSay(P.m,'اكتب عنوان الرسالة أو وصفاً لها (5 أحرف على الأقل).','bad');return;}
+  const lang=document.getElementById(P.l).value==='en'?'en':'ar',payload={kind,brief,lang};
+  if(kind==='newsletter'){
+    const v=nlVals(),has=!!(v.subject||v.body.trim());
+    if(document.getElementById('aiNlCur').checked){if(!has){aiSay(P.m,'لا يوجد نص حالي لأبدأ منه — اكتب شيئاً أو ألغِ الخيار.','bad');return;}payload.current={subject:v.subject,preheader:v.preheader,ctaLabel:v.ctaLabel,body:v.body};}
+    else if(has&&!confirm('المسودة الجديدة ستحلّ محل العنوان والنص المكتوبين الآن. متابعة؟'))return;
+  }else{
+    if((document.getElementById('bcTitle').value.trim()||document.getElementById('bcBody').value.trim())&&!confirm('الاقتراح سيحلّ محل العنوان والنص المكتوبين الآن. متابعة؟'))return;
+  }
+  btn.disabled=true;aiSay(P.m,'جاري الكتابة… (قد يستغرق حتى نصف دقيقة)');
+  const r=await adminWk('/admin/ai/draft',payload);btn.disabled=false;
+  if(!r.ok||!r.data||!r.data.draft){aiSay(P.m,AI_ERR[r.data&&r.data.error]||(r.status?'تعذّر: خطأ '+r.status:'تعذّر الاتصال بالخادم'),'bad');return;}
+  const d=r.data.draft,w=Array.isArray(r.data.warnings)?r.data.warnings:[],notes=[];
+  if(kind==='newsletter'){
+    document.getElementById('nlSubject').value=d.subject||'';document.getElementById('nlPre').value=d.preheader||'';document.getElementById('nlBody').value=d.body||'';
+    if(d.ctaLabel){if(document.getElementById('nlCtaUrl').value.trim())document.getElementById('nlCta').value=d.ctaLabel;else notes.push('اقترح نصاً للزر: «'+d.ctaLabel+'». اكتب رابط الزر بنفسك ليظهر.');}
+    nlDirty();
+  }else{document.getElementById('bcTitle').value=d.title||'';document.getElementById('bcBody').value=d.body||'';}
+  const num=w.find(x=>/^numbers:/.test(x));
+  if(num)notes.push('انتبه: ظهرت أرقام لم تذكرها أنت ('+num.slice(8).split(',').join('، ')+'). تأكد منها أو احذفها.');
+  if(w.includes('stripped'))notes.push('حذفتُ روابط أو عناوين بريد أضافها الذكاء الاصطناعي؛ الرابط تكتبه أنت في خانة الزر.');
+  aiSay(P.m,'تمّت كتابة المسودة'+(kind==='newsletter'?' في الحقول أدناه':' في الحقلين أدناه')+' — راجعها وعدّلها كما تشاء. لم يُرسَل شيء. '+notes.join(' '),notes.length?'warn':'ok');
+}
+window.aiDraft=aiDraft;
+
 
 /* ══ RETENTION MESSAGES (settings/retention is owner-only; the engine itself runs in the Worker) ══ */
 const RET_DEF={on:false,ownerRemind:true,abandonedHrs:3,winbackDays:30,expiryWarnDays:30,thanksDays:2,remindMin:10,perDay:40,quietFrom:22,quietTo:9,boostDays:7};
@@ -595,6 +629,8 @@ function diagHtml(d){
   else if(f.ok)rows.push(dgRow('ok','إنشاء روابط إعادة تعيين كلمة المرور يعمل'));
   else rows.push(dgRow('bad','Firebase رفض إنشاء رابط إعادة التعيين: '+esc(f.why||f.status),'غالباً حساب الخدمة بلا صلاحية: Google Cloud ← IAM ← حساب الخدمة ← أضف دور «Firebase Authentication Admin»، وتأكد أن Identity Toolkit API مفعّل.'));
   rows.push(d.secrets.telegram?dgRow('ok','تيليجرام مُعدّ (إشعار الطلبات الأساسي)'):dgRow('bad','تيليجرام غير مُعدّ','أضف TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID — بدونهما لا يستقبل الموقع طلبات.'));
+  const ai=(d.ai&&d.ai.provider)||'none';
+  rows.push(ai==='none'?dgRow('warn','مساعد الكتابة (الذكاء الاصطناعي) غير مُفعّل','اختياري: Cloudflare ← glitchq-proxy ← Settings ← Bindings ← Add ← Workers AI باسم AI، أو سرّ ANTHROPIC_API_KEY. ثم انشر الـWorker.'):dgRow('ok','مساعد الكتابة مُفعّل ('+(ai==='anthropic'?'Anthropic':'Workers AI')+') — جرّبه من تبويب النشرة'));
   const p=d.push||{};
   if(p.error)rows.push(dgRow('warn','تعذّر قراءة حالة الإشعارات'));
   else{
