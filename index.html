@@ -16,6 +16,16 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#050507">
 <link rel="preconnect" href="https://www.gstatic.com">
+<link rel="preconnect" href="https://firestore.googleapis.com">
+<link rel="preload" href="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js" as="script">
+<link rel="preload" href="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js" as="script">
+<link rel="preload" href="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js" as="script">
+<script>
+/* The public catalogue is requested from Firestore's REST endpoint right now, while the Firebase SDK is still downloading: the SDK's own first read has to set up
+   its connection first, which took seconds on a slow link. script.js uses this answer when it is complete and falls back to the SDK when anything is missing. */
+(function(){try{var B='https://firestore.googleapis.com/v1/projects/glitch-q/databases/(default)/documents/settings/',K='?key=AIzaSyDuMvn6UePhPf7hWIOkuQKOEoDEwogdIso';
+window.__gqS=Promise.all(['categories','products','discount','maintenance','regions'].map(function(n){return fetch(B+n+K,{credentials:'omit'}).then(function(r){return r.status===404?{missing:true}:r.ok?r.json():null;}).catch(function(){return null;});}));}catch(e){}})();
+</script>
 <link rel="preconnect" href="https://cdnjs.cloudflare.com">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
 <meta http-equiv="Referrer-Policy" content="strict-origin-when-cross-origin">

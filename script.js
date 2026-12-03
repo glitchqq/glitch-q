@@ -852,11 +852,11 @@ window.rejectConsent=function(){
 /* ══ LOADER ══ */
 function runLoader(){
   const bar=$('ldBar'),txt=$('ldTxt');let p=0;
-  const iv=setInterval(()=>{p+=Math.random()*25+15;if(!S.ready&&p>90)p=90;if(p>100)p=100;   /* waits at 90% until the store has rendered */
+  const iv=setInterval(()=>{p+=Math.random()*25+25;if(!S.ready&&p>90)p=90;if(p>100)p=100;   /* waits at 90% until the store has rendered */
     if(bar)bar.style.width=p+'%';
     if(txt)txt.textContent=p<25?t('loading_txt'):p<55?t('loading_init'):p<85?t('loading_data'):t('loading_done');
-    if(p>=100){clearInterval(iv);setTimeout(()=>$('loader')?.classList.add('gone'),250);}
-  },90);
+    if(p>=100){clearInterval(iv);setTimeout(()=>$('loader')?.classList.add('gone'),120);}
+  },70);
 }
 
 /* ══ CONFETTI ══ */
@@ -873,10 +873,33 @@ function fireConfetti(n=60){
 const SETTINGS_CACHE_KEY='gq_settings_v1';
 function readSettingsCache(){try{const c=JSON.parse(LS.getItem(SETTINGS_CACHE_KEY)||'null');if(c&&Array.isArray(c.cats)&&Array.isArray(c.prods)&&c.prods.length&&Date.now()-c.ts<7*864e5)return c;}catch(e){}return null;}
 function writeSettingsCache(){try{LS.setItem(SETTINGS_CACHE_KEY,JSON.stringify({ts:Date.now(),cats:CATS,prods:PRODS,disc:DISC}));}catch(e){}}
+/* Firestore REST JSON → the plain values the SDK would have given (the request itself is started in index.html's <head>) */
+function fsRestVal(v){
+  if(!v||typeof v!=='object')return null;
+  if('stringValue' in v)return v.stringValue;
+  if('integerValue' in v)return Number(v.integerValue);
+  if('doubleValue' in v)return Number(v.doubleValue);
+  if('booleanValue' in v)return v.booleanValue===true;
+  if('timestampValue' in v)return v.timestampValue;
+  if('arrayValue' in v)return (v.arrayValue.values||[]).map(fsRestVal);
+  if('mapValue' in v){const o={},f=v.mapValue.fields||{};for(const k in f)o[k]=fsRestVal(f[k]);return o;}
+  return null;
+}
+function fsRestDoc(x){return{exists:!x.missing,data:()=>{const o={},f=x.fields||{};for(const k in f)o[k]=fsRestVal(f[k]);return o;}};}
+/* the five settings documents from that early request, or null (any failure, timeout or odd answer → the SDK path below runs exactly as before) */
+async function restSettings(){
+  const p=window.__gqS;window.__gqS=null;             /* used once: later refreshes always ask the SDK */
+  if(!p)return null;
+  try{
+    const r=await Promise.race([p,new Promise(res=>setTimeout(()=>res(null),1800))]);
+    if(!Array.isArray(r)||r.length!==5||r.some(x=>!x||typeof x!=='object'||(!x.missing&&!x.fields&&!x.name)))return null;
+    return r.map(fsRestDoc);
+  }catch(e){return null;}
+}
 async function loadSettings(){
   /* all documents are fetched in parallel (was one-by-one: up to ~6s on slow networks) */
   const get=n=>db.collection('settings').doc(n).get().catch(()=>null);
-  const [dCats,dProds,dDisc,dMaint,dReg]=await Promise.all(['categories','products','discount','maintenance','regions'].map(get));   /* the coupon list is never downloaded: codes are checked by the server */
+  const [dCats,dProds,dDisc,dMaint,dReg]=(await restSettings())||await Promise.all(['categories','products','discount','maintenance','regions'].map(get));   /* the coupon list is never downloaded: codes are checked by the server */
   try{CATS=dCats&&dCats.exists&&Array.isArray(dCats.data().categories)?dCats.data().categories:DEFAULT_CATS;}catch(e){CATS=DEFAULT_CATS;}
   let realCatalog=false;
   try{if(dProds&&dProds.exists&&Array.isArray(dProds.data().products)&&dProds.data().products.length){PRODS=dProds.data().products;realCatalog=true;}else PRODS=DEFAULT_PRODS;}catch(e){PRODS=DEFAULT_PRODS;}

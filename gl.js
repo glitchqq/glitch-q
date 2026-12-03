@@ -12,8 +12,13 @@
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (reduce) return fallback();
 
-  var gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
-  if (!gl) return fallback();
+  /* Cosmetic scene → never at the expense of the page: weak devices (≤2 CPU cores, ≤2 GB RAM, data-saver or a 2G link) get the static hero,
+     and nothing below starts before the page has finished loading and the browser is idle (compiling this shader on the main thread was
+     measured to hold the first paint back for a second or more on phones). */
+  var nav = navigator, cn = nav.connection || {};
+  var weak = (nav.hardwareConcurrency && nav.hardwareConcurrency <= 2) || (nav.deviceMemory && nav.deviceMemory <= 2) || cn.saveData || /(^|-)2g$/.test(cn.effectiveType || '');
+  if (weak) return fallback();
+  var gl = null;
 
   var VS = '#version 300 es\nin vec2 a;void main(){gl_Position=vec4(a,0.,1.);}';
 
@@ -153,17 +158,21 @@
   '  fo=vec4(col,1.);\n' +
   '}\n';
 
-  function sh(type, src) {
-    var s = gl.createShader(type);
-    gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { if (window.console) console.warn('[hero] shader:', gl.getShaderInfoLog(s)); return null; }
-    return s;
-  }
+  function boot() {
+  gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+  if (!gl) return fallback();
+  function sh(type, src) { var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; }
   var vs = sh(gl.VERTEX_SHADER, VS), fs = sh(gl.FRAGMENT_SHADER, FS);
-  if (!vs || !fs) return fallback();
   var pr = gl.createProgram();
   gl.attachShader(pr, vs); gl.attachShader(pr, fs); gl.linkProgram(pr);
-  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return fallback();
+  /* asking for the result right away would block the main thread until the driver has compiled the shader; with the parallel-compile extension we poll instead */
+  var pc = gl.getExtension('KHR_parallel_shader_compile');
+  (function wait() {
+    if (pc && !gl.getProgramParameter(pr, pc.COMPLETION_STATUS_KHR)) { requestAnimationFrame(wait); return; }
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { if (window.console) console.warn('[hero] shader:', gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(pr)); return fallback(); }
+    run();
+  })();
+  function run() {
   gl.useProgram(pr);
   var buf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -283,4 +292,12 @@
   scene.classList.add('hs-live');
   size();
   requestAnimationFrame(frame);
+  }   /* run */
+  }   /* boot */
+
+  function whenIdle() {
+    var go = function () { if ('requestIdleCallback' in window) requestIdleCallback(boot, { timeout: 2500 }); else setTimeout(boot, 250); };
+    if (document.readyState === 'complete') go(); else window.addEventListener('load', go, { once: true });
+  }
+  whenIdle();
 })();
