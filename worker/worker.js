@@ -662,7 +662,7 @@ async function handleOrderCreate(request, env, cors, ctx) {
   // the owner's phone: sound + details (best effort, after the answer is on its way; the customer never waits for it or sees its failure)
   if (ctx && typeof ctx.waitUntil === 'function') {
     if (uid && uid !== 'guest') ctx.waitUntil(fsCommit(env, [fsWrite(env, `users/${uid}`, { fields: { cartAt: 0 }, precondition: { exists: true } })]).catch(() => {}));
-    ctx.waitUntil(maybeTick(env).catch(() => {}));
+    // (the hourly clean-up / retention tick is NOT started here: one order already spends ~35 of the 50 sub-requests the free plan allows, the tick belongs to visits and the cron)
     ctx.waitUntil(pushAdmin(env, {
       t: 'order', oid,
       title: fr && fr.risk.level === 'high' ? `⛔ طلب محجوز للمراجعة · ${total.toLocaleString('en-US')} دج` : `🛒 طلب جديد · ${total.toLocaleString('en-US')} دج`,
@@ -1735,10 +1735,10 @@ async function retDeliver(env, origin, ret, uid, kind, c, extraFields = {}) {
 /* ── the engine ── */
 const RET_ORIGIN = 'https://glitchq-proxy.kadirom7k777.workers.dev';
 const tsMs = v => { const n = typeof v === 'number' ? v : Date.parse(String(v || '')); return Number.isFinite(n) ? n : 0; };
-async function retentionTick(env, { force = false, dry = false, origin = RET_ORIGIN } = {}) {
+async function retentionTick(env, { force = false, dry = false, origin = RET_ORIGIN, budget: allowed = 40 } = {}) {
   const out = { owner: 0, abandoned: 0, winback: 0, expiry: 0, thanks: 0, swept: 0, mails: 0, dry, skipped: '' };
   const now = Date.now(), hour = algHour();
-  let budget = 40;                                                    // sub-requests we allow ourselves in one run (the free plan gives 50)
+  let budget = Math.max(8, Math.min(40, allowed));                    // sub-requests we allow ourselves in one run (the free plan gives 50; the hourly clean-up that may precede it is deducted)
   const spend = n => { if (budget < n) return false; budget -= n; return true; };
   try {
     const [ret, e] = await Promise.all([loadRet(env), loadEcon(env)]);
@@ -1847,20 +1847,24 @@ async function maybeTick(env) {
   const now = Date.now();
   if (now - _tickAt < 5 * 60000) return;
   _tickAt = now;
+  let used = 1;                                       // sub-requests this run has already spent (the retention engine gets what is left of the 50)
   try {
+    used += 2;
     if (!(await dHit(env, 'fraudpurge', 1, 3600))) {
       // retention (stated in the privacy policy): network buckets 3 days · alerts 120 days · receipt and device/phone/inbox links ~13 months
       const ago = d => now - d * 86400000;
       for (const [coll, field, val] of [['fraud_ip', 'last', ago(3)], ['fraud_events', 'ts', new Date(ago(120))], ['fraud_receipts', 'ts', new Date(ago(400))], ['fraud_idx', 'last', ago(400)]]) {
         try {
+          used += 2;
           const old = await fsQuery(env, coll, { filters: [[field, 'LESS_THAN', val]], limit: 100 });
           if (old.length) await fsCommit(env, old.map(r => fsWrite(env, `${coll}/${r.id}`, { delete: true })));
         } catch (e) { console.error('FRAUD_PURGE_FAIL ' + coll + ' ' + e.message); }
       }
     }
   } catch (e) { console.error('FRAUD_PURGE_FAIL ' + e.message); }
+  used += 2;
   if (await dHit(env, 'rettick', 1, 600)) return;
-  await retentionTick(env, {});
+  await retentionTick(env, { budget: 40 - used });
 }
 
 // POST /admin/retention { idToken, action: status | run, dry }

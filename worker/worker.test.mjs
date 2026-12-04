@@ -2047,5 +2047,49 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   delete env.AI; [s, j] = await call('/admin/diag', { idToken: await adm(), action: 'run' }); ck('system check: no AI configured → provider "none"', j.ai && j.ai.provider === 'none');
 }
 
+/* ───────── round 15: the SUB-REQUEST BUDGET of one order, worst case (free plan = 50 per invocation, the background work counts too) ───────── */
+{
+  const nc = await import('node:crypto');
+  const OLD = new Date(Date.now() - 30 * 86400000).toISOString();
+  const mkUser = (id, extra = {}) => put('users/' + id, { email: id + '@gmail.com', orders: 3, totalSpend: 20000, created: OLD, ...extra });
+  const T = id => mk({ sub: id, email: id + '@gmail.com' });
+  const admT = () => mk({ sub: 'adm', email: 'kadirom7k777@gmail.com', email_verified: true, firebase: { sign_in_provider: 'google.com' } });
+  const phone = n => { const e = nc.createECDH('prime256v1'); e.generateKeys(); return { endpoint: 'https://fcm.googleapis.com/fcm/send/budget' + n, keys: { p256dh: e.getPublicKey().toString('base64url'), auth: nc.randomBytes(16).toString('base64url') } }; };
+  const bmo = x => ({ items: [{ id: 'p1', qty: 1 }], pay: 'baridimob', recv: 'email', email: 'recv@gmail.com', name: 'Karim Benali', did: 'a'.repeat(32), fp: 'e'.repeat(16), coupon: 'TEN', ...x });
+  let s, j;
+
+  seed(); fs.push = []; fs.pushStatus = {};
+  put('settings/retention', { on: true, ownerRemind: true, remindMin: 1, quietFrom: 0, quietTo: 0, perDay: 40 });
+  [s] = await call('/admin/push', { idToken: await admT(), action: 'key' });
+  for (let n = 1; n <= 4; n++) [s] = await call('/admin/push', { idToken: await admT(), action: 'subscribe', subscription: phone(n), label: 'p' + n });
+  // twelve accounts that share one device + one inbox + one sender name + one coupon, two of them banned: the widest "linked accounts" picture the engine can see
+  const ws = Array.from({ length: 12 }, (_, i) => 'wb' + i);
+  ws.forEach(u => mkUser(u));
+  for (const u of ws) [s] = await order(bmo({}), { token: await T(u), photo: png(900) });
+  put('banned_users/wb0', { reason: 'x', until: 0 }); put('banned_users/wb1', { reason: 'x', until: 0 });
+  // time passes: the hourly clean-up, the retention tick and "order waiting" reminders are all due when this order arrives
+  _skew += 3 * 3600000; fs.tg = []; fs.push = []; mkUser('wbz');
+  const c0 = calls.length;
+  [s, j] = await order(bmo({}), { token: await T('wbz'), photo: png(900) });
+  const used = calls.length - c0;
+  const od = s === 200 ? get('orders/' + j.orderId) : null;
+  ck('budget: the worst-case order is accepted and HELD (many linked accounts + a banned one + a coupon)', s === 200 && od && od.hold === true, JSON.stringify([s, j, od && od.risk]));
+  ck('budget: the owner is told on Telegram AND on his phones even in that case', fs.tg.some(m => /ON HOLD/.test(m.text)) && fs.push.length >= 4, JSON.stringify([fs.tg.length, fs.push.length]));
+  ck('budget: ONE order never needs more than 45 sub-requests, background work included (free plan = 50)', used <= 45, 'sub-requests=' + used + '\n' + calls.slice(c0).map(c => c.url.replace(/^https:\/\/[^/]+/, '').slice(0, 70)).join('\n'));
+  console.log('      (worst-case order used ' + used + ' sub-requests)');
+
+  /* the other heavy invocation: a VISIT that finds the hourly clean-up AND three overdue orders (reminders to four phones) due at once */
+  for (const k of [...fs.docs.keys()].filter(k => /^rate_limits\/(fraudp|rettic)/.test(k))) fs.docs.delete(k);
+  put('fraud_ip/old1', { last: Date.now() - 9 * 86400000 }); put('fraud_idx/d_old1', { kind: 'd', last: Date.now() - 500 * 86400000, uids: ['x'] });
+  put('fraud_events/old1', { ts: new Date(Date.now() - 200 * 86400000).toISOString(), kind: 'order_hold' }); put('fraud_receipts/old1', { ts: new Date(Date.now() - 500 * 86400000).toISOString(), keys: ['s:old'], uid: 'x' });
+  _skew += 3 * 3600000; fs.tg = []; fs.push = [];
+  const v0 = calls.length;
+  [s] = await call('/stats/visit', {});
+  const vused = calls.length - v0;
+  ck('budget: the hourly clean-up really ran in that visit (old fraud records are gone)', !fs.docs.has('fraud_ip/old1') && !fs.docs.has('fraud_idx/d_old1') && !fs.docs.has('fraud_events/old1') && !fs.docs.has('fraud_receipts/old1'), '');
+  ck('budget: …and the same visit stays under 48 sub-requests although it also sends reminders (the retention engine only gets what the clean-up left)', s === 200 && vused <= 48, 'sub-requests=' + vused);
+  console.log('      (worst-case visit used ' + vused + ' sub-requests)');
+}
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
