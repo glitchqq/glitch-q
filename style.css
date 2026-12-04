@@ -403,6 +403,13 @@ html[dir="ltr"] .hs-cue{left:auto;right:max(30px,calc((100vw - 1240px)/2 + 24px)
 .hs-static .hs-copy{position:relative;inset:auto;width:min(580px,100%);padding:70px 26px;margin-inline:max(0px,calc((100vw - 1240px)/2))}
 .hs-static .hs-fan{position:absolute;opacity:1;transform:none;pointer-events:auto}
 .hs-static .hs-fan:not(.has-fan) .hero-mark{display:block;position:absolute;inset:0;margin:auto;width:min(380px,70%);height:auto;aspect-ratio:124/114;opacity:.9}
+/* phones: the static hero stacks (text first, then the logo / card fan) instead of laying the logo over the words */
+@media(max-width:768px){
+  .hs-static .hs-stick{display:flex;flex-direction:column;align-items:stretch;min-height:0}
+  .hs-static .hs-copy{padding:26px 18px 0;margin-inline:0;width:100%;justify-content:flex-start}
+  .hs-static .hs-fan{position:relative;inset:auto;width:auto;min-height:230px;margin:6px 18px 30px}
+  .hs-static .hs-fan:not(.has-fan) .hero-mark{width:min(230px,60%)}
+}
 
 /* TRUST STRIP — only things the store actually does */
 .feat-strip{position:relative;z-index:1;display:grid;grid-template-columns:repeat(4,1fr);background:var(--bg2);border-bottom:1px solid var(--brd)}
