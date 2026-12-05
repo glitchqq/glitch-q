@@ -71,7 +71,7 @@ async function wkCall(path,payload,opt){
     return{status:r.status,ok:r.ok,data};
   }catch(e){return{status:0,ok:false,data:{}};}
 }
-function algiersDay(){try{return new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}catch(e){return new Date().toISOString().slice(0,10);}}
+function algiersDay(off){const d=new Date(Date.now()+(off||0)*86400000);try{return new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);}catch(e){return d.toISOString().slice(0,10);}}
 const WA_N="213658996502";
 const EMAIL_ADDR="glitchq1q@gmail.com";
 const ADMIN_EMAIL="kadirom7k777@gmail.com";
@@ -178,7 +178,7 @@ const T={
     loading_data:'تحميل البيانات...',loading_done:'أهلاً بك!',
     order_pend:'🆕 قيد المراجعة',order_proc:'قيد المعالجة',
     order_done:'تم التسليم',order_rej:'مرفوض',
-    inv_btn:'الفاتورة',inv_title:'فاتورة طلبك',inv_png:'تحميل صورة PNG',inv_pdf:'تحميل PDF',inv_mail_lbl:'أرسل نسخة إلى بريد إلكتروني',inv_send:'إرسال الفاتورة',inv_sent:'تم إرسال الفاتورة ✓ (تفقّد بريدك ومجلد الرسائل غير المرغوبة)',inv_busy:'جارٍ التحضير…',inv_err:'تعذّر تحضير الفاتورة، حاول مرة أخرى',inv_bad_mail:'أدخل بريداً إلكترونياً صحيحاً',inv_quota:'تعذّر الإرسال اليوم — حمّل الفاتورة بدلاً من ذلك',inv_note:'لا تتضمّن الفاتورة أكواد البطاقات حفاظاً على أمانها. وهي وصل تأكيد لعملية شراء رقمية وليست فاتورة ضريبية رسمية.',inv_mail_ph:'name@example.com',
+    inv_btn:'الفاتورة',inv_open:'🧾 عرض / تحميل الفاتورة',inv_ready:'🧾 فاتورة طلبك جاهزة — افتح الإشعارات لعرضها وتحميلها',inv_title:'فاتورة طلبك',inv_png:'تحميل صورة PNG',inv_pdf:'تحميل PDF',inv_mail_lbl:'أرسل نسخة إلى بريد إلكتروني',inv_send:'إرسال الفاتورة',inv_sent:'تم إرسال الفاتورة ✓ (تفقّد بريدك ومجلد الرسائل غير المرغوبة)',inv_busy:'جارٍ التحضير…',inv_err:'تعذّر تحضير الفاتورة، حاول مرة أخرى',inv_bad_mail:'أدخل بريداً إلكترونياً صحيحاً',inv_quota:'تعذّر الإرسال اليوم — حمّل الفاتورة بدلاً من ذلك',inv_note:'لا تتضمّن الفاتورة أكواد البطاقات حفاظاً على أمانها. وهي وصل تأكيد لعملية شراء رقمية وليست فاتورة ضريبية رسمية.',inv_mail_ph:'name@example.com',
     or_text:'أو',send_support_placeholder:'اكتب مشكلتك...',
     t_added_cart:'أضيف للسلة',t_oos:'المنتج نفذ مؤقتاً',
     t_login_first:'سجل دخولك أولاً',t_region_done:'ريجن',
@@ -219,7 +219,7 @@ const T={
     t_star_select:'اختر النجوم',t_rating_done:'شكراً!',
     t_choose_prod:'اختر منتجاً أولاً',
     t_maintenance:'الموقع في وضع الصيانة. نعود قريباً',
-    t_error:'حدث خطأ',t_banned:'تم تعليق حسابك.',t_email_dup:'هذا البريد (أو صيغة أخرى منه) مسجّل بالفعل. سجّل الدخول بحسابك الأول أو استعد كلمة المرور.',t_pts_paused:'نظام النقاط متوقف مؤقتاً للتطوير. نقاطك محفوظة وسيعود قريباً.',rw_paused:'نظام النقاط متوقف مؤقتاً للتطوير. نقاطك محفوظة بالكامل، ولن تُمنح نقاط ولا يمكن استبدال المكافآت حتى يعود.',t_email_dup_login:'هذا البريد مسجّل بحساب سابق. سجّل الدخول به أو استعد كلمة المرور.',t_email_bad:'هذا البريد غير صالح أو نطاقه لا يستقبل رسائل. تأكد من كتابته ثم أعد المحاولة.',t_email_typo:'تأكد من البريد، هل تقصد:',t_email_disp:'لا نقبل البريد المؤقت. استخدم بريدك الحقيقي.',
+    t_error:'حدث خطأ',t_receipt_used:'صورة الوصل هذه استُخدمت من قبل في طلب آخر. أرفق وصل التحويل الخاص بهذا الطلب.',t_too_many_pending:'لديك عدة طلبات قيد المراجعة. انتظر معالجتها قبل إرسال طلب جديد.',t_daily_limit:'بلغت الحد اليومي للطلبات. حاول غداً أو تواصل معنا.',t_coupon_used:'استخدمتَ هذا الكوبون من قبل على حسابك.',t_device_limit:'بلغ هذا الجهاز الحد اليومي للنقاط المجانية.',t_banned:'تم تعليق حسابك.',t_email_dup:'هذا البريد (أو صيغة أخرى منه) مسجّل بالفعل. سجّل الدخول بحسابك الأول أو استعد كلمة المرور.',t_pts_paused:'نظام النقاط متوقف مؤقتاً للتطوير. نقاطك محفوظة وسيعود قريباً.',rw_paused:'نظام النقاط متوقف مؤقتاً للتطوير. نقاطك محفوظة بالكامل، ولن تُمنح نقاط ولا يمكن استبدال المكافآت حتى يعود.',t_email_dup_login:'هذا البريد مسجّل بحساب سابق. سجّل الدخول به أو استعد كلمة المرور.',t_email_bad:'هذا البريد غير صالح أو نطاقه لا يستقبل رسائل. تأكد من كتابته ثم أعد المحاولة.',t_email_typo:'تأكد من البريد، هل تقصد:',t_email_disp:'لا نقبل البريد المؤقت. استخدم بريدك الحقيقي.',
     t_processing:'جاري المعالجة...',
   },
   en:{
@@ -319,7 +319,7 @@ const T={
     loading_data:'Loading data...',loading_done:'Welcome!',
     order_pend:'🆕 Under Review',order_proc:'Processing',
     order_done:'Delivered',order_rej:'Rejected',
-    inv_btn:'Invoice',inv_title:'Your invoice',inv_png:'Download PNG image',inv_pdf:'Download PDF',inv_mail_lbl:'Send a copy to an e-mail address',inv_send:'Send invoice',inv_sent:'Invoice sent ✓ (check your inbox and spam folder)',inv_busy:'Preparing…',inv_err:'Could not prepare the invoice, please try again',inv_bad_mail:'Enter a valid e-mail address',inv_quota:'Could not send today — download the invoice instead',inv_note:'The invoice does not include gift-card codes, to keep them safe. It is a confirmation of a digital purchase, not an official tax invoice.',inv_mail_ph:'name@example.com',
+    inv_btn:'Invoice',inv_open:'🧾 View / download invoice',inv_ready:'🧾 Your invoice is ready — open notifications to view and download it',inv_title:'Your invoice',inv_png:'Download PNG image',inv_pdf:'Download PDF',inv_mail_lbl:'Send a copy to an e-mail address',inv_send:'Send invoice',inv_sent:'Invoice sent ✓ (check your inbox and spam folder)',inv_busy:'Preparing…',inv_err:'Could not prepare the invoice, please try again',inv_bad_mail:'Enter a valid e-mail address',inv_quota:'Could not send today — download the invoice instead',inv_note:'The invoice does not include gift-card codes, to keep them safe. It is a confirmation of a digital purchase, not an official tax invoice.',inv_mail_ph:'name@example.com',
     or_text:'or',send_support_placeholder:'Type your issue...',
     t_added_cart:'Added to cart',t_oos:'Product is out of stock',
     t_login_first:'Please sign in first',t_region_done:'Region',
@@ -360,7 +360,7 @@ const T={
     t_star_select:'Select stars',t_rating_done:'Thank you!',
     t_choose_prod:'Choose a product first',
     t_maintenance:'Site is under maintenance. Back soon',
-    t_error:'An error occurred',t_banned:'Your account has been suspended.',t_email_dup:'This email address (or another form of it) is already registered. Sign in to your first account or reset your password.',t_pts_paused:'The points system is paused for maintenance. Your points are safe and it will be back soon.',rw_paused:'The points system is paused for maintenance. Your points are fully safe; no points are earned and rewards cannot be redeemed until it is back.',t_email_dup_login:'This email already belongs to an earlier account. Sign in with it or reset your password.',t_email_bad:'This email address is not valid or its domain cannot receive mail. Check it and try again.',t_email_typo:'Check the address — did you mean:',t_email_disp:'Temporary mailboxes are not accepted. Use your real email address.',
+    t_error:'An error occurred',t_receipt_used:'This payment receipt was already used for another order. Please attach the receipt for this order.',t_too_many_pending:'You have several orders waiting for review. Please wait for them to be processed before sending a new one.',t_daily_limit:'You have reached the daily order limit. Try again tomorrow or contact us.',t_coupon_used:'You have already used this coupon on your account.',t_device_limit:'This device has reached its daily limit of free points.',t_banned:'Your account has been suspended.',t_email_dup:'This email address (or another form of it) is already registered. Sign in to your first account or reset your password.',t_pts_paused:'The points system is paused for maintenance. Your points are safe and it will be back soon.',rw_paused:'The points system is paused for maintenance. Your points are fully safe; no points are earned and rewards cannot be redeemed until it is back.',t_email_dup_login:'This email already belongs to an earlier account. Sign in with it or reset your password.',t_email_bad:'This email address is not valid or its domain cannot receive mail. Check it and try again.',t_email_typo:'Check the address — did you mean:',t_email_disp:'Temporary mailboxes are not accepted. Use your real email address.',
     t_processing:'Processing...',
   }
 };
@@ -590,15 +590,12 @@ const FAQ_DATA=[
 ];
 /* Reward catalogue and balances come from the Worker (/account/rewards): profit-funded, see worker.js */
 let RW=null,RW_T=0;
-const SPIN_SEGMENTS=[
-  {pts:1,label:'نقطة',labelEn:'1 Point',color:'#1B2A5C',prob:35},
-  {pts:2,label:'نقطتان',labelEn:'2 Points',color:'#141E30',prob:30},
-  {pts:3,label:'3 نقاط',labelEn:'3 Points',color:'#2146B5',prob:20},
-  {pts:5,label:'5 نقاط',labelEn:'5 Points',color:'#4A3410',prob:10},
-  {pts:8,label:'8 نقاط',labelEn:'8 Points',color:'#141E30',prob:4},
-  {pts:15,label:'15 نقطة',labelEn:'15 Points',color:'#5C1F2A',prob:1},
-  {pts:0,label:'حاول غداً',labelEn:'Try Tomorrow',color:'#161A22',prob:0},
-];
+/* The daily wheel pays ONE fixed amount (the owner's setting, sent by the Worker as RW.wheelPts) — every slice is the same; the server only picks where the animation stops. */
+const SPIN_SEGMENTS=['#1B2A5C','#141E30','#2146B5','#4A3410','#141E30','#5C1F2A'].map(color=>({color}));
+const DEF_FREE={checkinPts:1,weekBonusPts:3,wheelPts:2};            // shown until the Worker answers (same as the Worker's defaults)
+const freeAmt=k=>(typeof RW!=='undefined'&&RW&&Number.isFinite(RW[k])?RW[k]:DEF_FREE[k]);
+const ptsAr=n=>n===1?'نقطة':n===2?'نقطتان':n>=3&&n<=10?n+' نقاط':n+' نقطة';
+const ptsEn=n=>n+(n===1?' point':' points');
 const SUPPORT_FLOWS={
   start:{msg:'مرحباً! أنا بوت الدعم الفني لـ Glitch Q\nكيف يمكنني مساعدتك اليوم؟',msgEn:"Hello! I'm the Glitch Q support bot\nHow can I help you today?",opts:['لم أستلم كودي','كودي خاطئ','مشكلة في الدفع','سؤال عن الريجن','مشكلة في الحساب','أخرى'],optsEn:['Did not receive my code','Wrong code','Payment issue','Region question','Account issue','Other']},
   'لم أستلم كودي':{msg:'عذراً! الكود يصل عادةً خلال 5-60 دقيقة.\nهل مرّت أكثر من ساعة على تأكيد الدفع؟',msgEn:'Sorry! The code usually arrives within 5-60 minutes.\nHas more than an hour passed since payment confirmation?',opts:['نعم مرّت أكثر من ساعة','لا سأنتظر قليلاً','كيف أعرف حالة طلبي؟'],optsEn:['Yes, more than an hour','No, I will wait','How do I check my order?']},
@@ -855,11 +852,11 @@ window.rejectConsent=function(){
 /* ══ LOADER ══ */
 function runLoader(){
   const bar=$('ldBar'),txt=$('ldTxt');let p=0;
-  const iv=setInterval(()=>{p+=Math.random()*25+15;if(!S.ready&&p>90)p=90;if(p>100)p=100;   /* waits at 90% until the store has rendered */
+  const iv=setInterval(()=>{p+=Math.random()*25+25;if(!S.ready&&p>90)p=90;if(p>100)p=100;   /* waits at 90% until the store has rendered */
     if(bar)bar.style.width=p+'%';
     if(txt)txt.textContent=p<25?t('loading_txt'):p<55?t('loading_init'):p<85?t('loading_data'):t('loading_done');
-    if(p>=100){clearInterval(iv);setTimeout(()=>$('loader')?.classList.add('gone'),250);}
-  },90);
+    if(p>=100){clearInterval(iv);setTimeout(()=>$('loader')?.classList.add('gone'),120);}
+  },70);
 }
 
 /* ══ CONFETTI ══ */
@@ -876,10 +873,33 @@ function fireConfetti(n=60){
 const SETTINGS_CACHE_KEY='gq_settings_v1';
 function readSettingsCache(){try{const c=JSON.parse(LS.getItem(SETTINGS_CACHE_KEY)||'null');if(c&&Array.isArray(c.cats)&&Array.isArray(c.prods)&&c.prods.length&&Date.now()-c.ts<7*864e5)return c;}catch(e){}return null;}
 function writeSettingsCache(){try{LS.setItem(SETTINGS_CACHE_KEY,JSON.stringify({ts:Date.now(),cats:CATS,prods:PRODS,disc:DISC}));}catch(e){}}
+/* Firestore REST JSON → the plain values the SDK would have given (the request itself is started in index.html's <head>) */
+function fsRestVal(v){
+  if(!v||typeof v!=='object')return null;
+  if('stringValue' in v)return v.stringValue;
+  if('integerValue' in v)return Number(v.integerValue);
+  if('doubleValue' in v)return Number(v.doubleValue);
+  if('booleanValue' in v)return v.booleanValue===true;
+  if('timestampValue' in v)return v.timestampValue;
+  if('arrayValue' in v)return (v.arrayValue.values||[]).map(fsRestVal);
+  if('mapValue' in v){const o={},f=v.mapValue.fields||{};for(const k in f)o[k]=fsRestVal(f[k]);return o;}
+  return null;
+}
+function fsRestDoc(x){return{exists:!x.missing,data:()=>{const o={},f=x.fields||{};for(const k in f)o[k]=fsRestVal(f[k]);return o;}};}
+/* the five settings documents from that early request, or null (any failure, timeout or odd answer → the SDK path below runs exactly as before) */
+async function restSettings(){
+  const p=window.__gqS;window.__gqS=null;             /* used once: later refreshes always ask the SDK */
+  if(!p)return null;
+  try{
+    const r=await Promise.race([p,new Promise(res=>setTimeout(()=>res(null),1800))]);
+    if(!Array.isArray(r)||r.length!==5||r.some(x=>!x||typeof x!=='object'||(!x.missing&&!x.fields&&!x.name)))return null;
+    return r.map(fsRestDoc);
+  }catch(e){return null;}
+}
 async function loadSettings(){
   /* all documents are fetched in parallel (was one-by-one: up to ~6s on slow networks) */
   const get=n=>db.collection('settings').doc(n).get().catch(()=>null);
-  const [dCats,dProds,dDisc,dMaint,dReg]=await Promise.all(['categories','products','discount','maintenance','regions'].map(get));   /* the coupon list is never downloaded: codes are checked by the server */
+  const [dCats,dProds,dDisc,dMaint,dReg]=(await restSettings())||await Promise.all(['categories','products','discount','maintenance','regions'].map(get));   /* the coupon list is never downloaded: codes are checked by the server */
   try{CATS=dCats&&dCats.exists&&Array.isArray(dCats.data().categories)?dCats.data().categories:DEFAULT_CATS;}catch(e){CATS=DEFAULT_CATS;}
   let realCatalog=false;
   try{if(dProds&&dProds.exists&&Array.isArray(dProds.data().products)&&dProds.data().products.length){PRODS=dProds.data().products;realCatalog=true;}else PRODS=DEFAULT_PRODS;}catch(e){PRODS=DEFAULT_PRODS;}
@@ -1198,6 +1218,7 @@ async function shrinkReceipt(file){
   }catch(e){}
   return file;
 }
+const FRAUD_MSG={receipt_used:'t_receipt_used',too_many_pending:'t_too_many_pending',daily_limit:'t_daily_limit',coupon_used:'t_coupon_used'};
 window.submitOrder=async()=>{
   if(!RL.ok('order',3,60000)){toast(t('t_too_many'),'twarn');return;}
   const items=S.selProd?[{id:S.selProd.id,qty:1}]:S.cart.map(c=>({id:c.id,qty:c.qty||1}));
@@ -1215,16 +1236,18 @@ window.submitOrder=async()=>{
     if(!fi?.files?.length){toast(t('t_upload_receipt'),'terr');return;}
     const ok=await validImg(fi.files[0]);if(!ok){toast(t('t_img_invalid'),'terr');return;}
     if(S.recv==='phone'){if(!rP){toast(t('t_phone_required'),'terr');return;}data.phone=rP;}
-    data.name=name;files={photo:await shrinkReceipt(fi.files[0])};
+    data.name=name;data.rh=await fileHash(fi.files[0]);files={photo:await shrinkReceipt(fi.files[0])};
   }else{
     const phone=($('handPhone')?.value||'').trim().slice(0,20);
     if(!phone){toast(t('t_phone_required'),'terr');return;}
     data.phone=phone;
   }
+  data.did=getDeviceId();try{data.fp=(await getFingerprint()).slice(0,16);}catch(e){}
   setSubmitting(true);
   try{
     const r=await wkCall('/order/create',data,{form:true,files});
     if(r.data&&r.data.ok){await onOrderSuccess(r.data.orderId,r.data.total,r.data.product);}
+    else if(r.data&&FRAUD_MSG[r.data.code])toast(t(FRAUD_MSG[r.data.code]),'terr');   /* the engine's refusals say which rule (before the generic 429 branch) */
     else if(r.status===0)toast(t('t_conn_error'),'terr');
     else if(r.status===429)toast(t('t_too_many'),'twarn');
     else if(r.status===401){toast(t('t_login_first'),'terr');openM('authModal');}
@@ -1297,7 +1320,8 @@ function invTexts(){
   const i=$('invMail');if(i)i.placeholder=t('inv_mail_ph');
 }
 async function openInvoice(oid){
-  const o=(S.orders||[]).find(x=>x._id===oid);
+  let o=(S.orders||[]).find(x=>x._id===oid);
+  if(!o&&S.user&&RE_INV_ID.test(String(oid))){try{const d=await db.collection('orders').doc(oid).get();if(d.exists&&d.data().userId===S.user.uid)o=Object.assign({_id:oid},d.data());}catch(e){}}
   if(!o||o.status!=='done'||typeof GQInv==='undefined')return;
   ensureInvModal();invTexts();_inv=null;
   $('invImg').removeAttribute('src');$('invMsg').textContent='';$('invBusy').textContent=t('inv_busy');$('invMail').value=S.user?.email||'';
@@ -1647,8 +1671,13 @@ function renderBadges(){
 }
 
 function renderStreak(){
-  const row=$('streakRow');if(!row)return;const streak=S.udata?.streak||0;row.innerHTML='';
-  [1,2,3,4,5,6,7].forEach((d,i)=>{const el=document.createElement('div');el.className=`sday${i<streak?' done':''}${i===streak?' today':''}`;el.innerHTML=`<i class="fa-solid ${i<streak?'fa-check':i===streak?'fa-circle-dot':'fa-circle'}"></i><span>${d}</span>`;row.appendChild(el);});
+  const row=$('streakRow');if(!row)return;row.innerHTML='';
+  /* the week repeats: `pos` = days of the CURRENT 7-day cycle already collected; a broken streak starts again from 0 */
+  const st=Number(S.udata?.streak)||0,last=String(S.udata?.lastLogin||''),today=last===algiersDay(),alive=today||last===algiersDay(-1);
+  const pos=!alive?0:today?(st%7===0&&st>0?7:st%7):st%7,nextIdx=today?-1:pos;   /* day 7 collected today → all 7 lit; tomorrow a new week starts at day 1 */
+  const ci=freeAmt('checkinPts'),wk=freeAmt('weekBonusPts');
+  [1,2,3,4,5,6,7].forEach((d,i)=>{const done=i<pos,el=document.createElement('div');el.className=`sday${done?' done':''}${i===nextIdx?' today':''}`;
+    el.innerHTML=`<i class="fa-solid ${done?'fa-check':i===nextIdx?'fa-circle-dot':'fa-circle'}"></i><span>${d}</span><small>+${ci+(d===7?wk:0)}</small>`;row.appendChild(el);});
 }
 
 async function fetchLeaderboard(){
@@ -1670,11 +1699,15 @@ async function renderLeaderboard(){return paintLeaderboard('lbList',false);}
 function renderMissions(containerId){
   const wrap=$(containerId);if(!wrap)return;wrap.innerHTML='';
   const en=S.lang==='en',cap=(typeof RW!=='undefined'&&RW&&RW.refMaxPts>0)?RW.refMaxPts:0;
+  const ci=freeAmt('checkinPts'),wk=freeAmt('weekBonusPts'),wh=freeAmt('wheelPts');
   /* every mission says exactly what it pays: `chip` is the short badge, `ptsTxt` the sentence under the name */
   const missions=[
     {id:'login',icon:'fa-calendar-check',color:'var(--cyan)',name:'تسجيل دخول يومي',nameEn:'Daily Login',
-      chip:'+1 – 3',ptsTxt:en?'1 to 3 points every day · the streak raises it':'من 1 إلى 3 نقاط كل يوم · وتزيد مع الأيام المتتالية',
+      chip:'+'+ci,ptsTxt:en?`${ptsEn(ci)} every day`+(wk?` · +${wk} bonus on every 7th day in a row`:''):`${ptsAr(ci)} كل يوم`+(wk?` · +${wk} إضافية في اليوم السابع المتتالي`:''),
       check:()=>S.udata?.lastLogin===algiersDay(),prog:()=>({done:S.udata?.lastLogin===algiersDay()?1:0,total:1})},
+    {id:'wheel',icon:'fa-dharmachakra',color:'var(--gold)',name:'العجلة اليومية',nameEn:'Daily Wheel',
+      chip:'+'+wh,ptsTxt:en?`${ptsEn(wh)}, fixed, once every 24 hours`:`جائزة ثابتة: ${ptsAr(wh)} · مرة كل 24 ساعة`,
+      check:()=>Date.now()-(Number(S.udata?.lastSpinAt)||0)<86400000,prog:()=>({done:Date.now()-(Number(S.udata?.lastSpinAt)||0)<86400000?1:0,total:1})},
     {id:'buy',icon:'fa-cart-shopping',color:'var(--violet)',name:'إجراء عملية شراء',nameEn:'Make a Purchase',
       chip:en?'Every order':'كل طلب',ptsTxt:en?'Points from our profit on every delivered order · bigger orders earn more':'نقاط من أرباحنا على كل طلب يُسلَّم · كلما كبر الطلب زادت النقاط',
       check:()=>(S.udata?.orders||0)>0,prog:()=>({done:Math.min(S.udata?.orders||0,1),total:1})},
@@ -1709,8 +1742,13 @@ function loadNotifs(){
   const b=$('notifBadge');if(b){b.textContent=unread;b.classList.toggle('hidden',unread===0);}
   const list=$('notifList');if(!list)return;list.innerHTML='';
   if(!notifs.length){list.innerHTML=`<div class="ni-empty">${t('notif_empty')}</div>`;return;}
-  [...notifs].reverse().forEach(n=>{const d=document.createElement('div');d.className='ni'+(n.read?'':' unread');d.innerHTML=`<div class="ni-ttl">${san(n.title||'')}</div>${n.msg?`<div class="ni-msg">${san(n.msg)}</div>`:''}${n.code?`<div class="ni-code">${san(n.code)}</div>`:''}${codeUntilHTML(n.until)}<div class="ni-date">${san(n.date||'')}</div>`;list.appendChild(d);});
+  [...notifs].reverse().forEach(n=>{const d=document.createElement('div');d.className='ni'+(n.read?'':' unread');d.innerHTML=`<div class="ni-ttl">${san(n.title||'')}</div>${n.msg?`<div class="ni-msg">${san(n.msg)}</div>`:''}${n.code?`<div class="ni-code">${san(n.code)}</div>`:''}${codeUntilHTML(n.until)}${RE_INV_ID.test(String(n.inv||''))?`<button type="button" class="ni-inv" data-inv="${san(n.inv)}">${t('inv_open')}</button>`:''}<div class="ni-date">${san(n.date||'')}</div>`;list.appendChild(d);});
+  /* a new invoice is announced once, the moment the account shows it — the customer does not have to know where to look */
+  const fresh=notifs.find(n=>n&&!n.read&&RE_INV_ID.test(String(n.inv||''))&&!_invSeen.has(n.inv));
+  if(fresh){_invSeen.add(fresh.inv);try{toast(t('inv_ready'),'tok');}catch(e){}}
 }
+const RE_INV_ID=/^[A-Za-z0-9]{10,40}$/,_invSeen=new Set();
+$('notifList')?.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('.ni-inv');if(b){closeNotif();openInvoice(b.getAttribute('data-inv'));}});
 /* Opening the panel = the customer has seen them: the badge clears at once and the "read" flag is saved to the account
    (a transaction, so a notification the store adds at the same moment is never overwritten). The new ones stay highlighted
    until the panel is closed. If saving fails the flag stays unread and the next opening tries again. */
@@ -1777,8 +1815,8 @@ function drawWheel(canvas,rotation){
     ctx.strokeStyle='rgba(255,255,255,.14)';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,r,startA,endA);ctx.closePath();ctx.stroke();
     ctx.save();ctx.translate(cx,cy);ctx.rotate(midA);ctx.fillStyle='#F4F6FB';
     ctx.font=`900 ${Math.max(12,Math.floor(canvas.width/23))}px 'IBM Plex Sans Arabic',sans-serif`;ctx.textAlign='right';ctx.textBaseline='middle';
-    const label=S.lang==='en'?(seg.labelEn||seg.label):seg.label;
-    ctx.fillText(label,r*.82,0);if(seg.pts>0){ctx.font=`${Math.max(10,Math.floor(canvas.width/30))}px Arial`;ctx.fillStyle='#F4B63E';ctx.fillText('★',r*.82+16,-1);}
+    const wp=freeAmt('wheelPts'),label=wp>0?'+'+wp:'—';
+    ctx.fillText(label,r*.82,0);if(wp>0){ctx.font=`${Math.max(10,Math.floor(canvas.width/30))}px Arial`;ctx.fillStyle='#F4B63E';ctx.fillText('★',r*.82+16,-1);}
     ctx.restore();
   });
   const ringGrad=ctx.createLinearGradient(0,0,canvas.width,canvas.height);ringGrad.addColorStop(0,'#F5223F');ringGrad.addColorStop(.5,'#35E0F2');ringGrad.addColorStop(1,'#F5223F');
@@ -1807,6 +1845,7 @@ window.doSpin=async function(){
     S.spinning=false;if(btn){btn.disabled=false;btn.style.opacity='1';}
     if(r.data&&r.data.reason==='paused'){S.pointsOff=true;toast(t('t_pts_paused'),'twarn');}
     else if(r.data&&r.data.reason==='wait'){LS.setItem('gq_lastSpin',String(Date.now()-(86400000-(r.data.remainingMs||86400000))));initSpinTimer();toast(t('t_spin_daily'),'twarn');}
+    else if(r.data&&r.data.reason==='device_limit')toast(t('t_device_limit'),'twarn');
     else toast(t('t_error'),'terr');
     return;
   }
@@ -1821,11 +1860,13 @@ window.doSpin=async function(){
 
 async function onSpinDone(prize,srv){
   S.spinning=false;LS.setItem('gq_lastSpin',Date.now().toString());
-  /* the server decides the prize: if its table ever differs from this wheel (old Worker, new site), show what it really paid */
-  if(srv&&Number.isFinite(srv.pts)&&srv.pts!==prize.pts){prize={pts:srv.pts,label:srv.pts>0?(srv.pts+' نقاط'):'حاول غداً',labelEn:srv.pts>0?(srv.pts+' Points'):'Try Tomorrow'};}
+  /* the prize is the fixed amount the server paid (an old Worker may still answer with its own number — we show what was really paid) */
+  const wpts=srv&&Number.isFinite(srv.pts)?srv.pts:freeAmt('wheelPts');
+  prize={pts:wpts,label:wpts>0?ptsAr(wpts):'حاول غداً',labelEn:wpts>0?ptsEn(wpts):'Try Tomorrow'};
   const label=S.lang==='en'?(prize.labelEn||prize.label):prize.label;
   const prizeEl=$('spinPrize');if(prizeEl)prizeEl.textContent=`🎉 ${S.lang==='en'?'You won':'ربحت'} ${label}!`;
   if(srv&&Number.isFinite(srv.points)){S.udata.points=srv.points;S.udata.spins=srv.spins;}
+  S.udata.lastSpinAt=Date.now();try{renderMissions('missionsWrap');renderMissions('missionsWrapRw');}catch(e){}
   if(prize.pts>0){updProfUI();checkAchievements();checkMilestones();toast(`+${prize.pts} ${t('t_pts')} ⚡`,'tok');fireConfetti(30);}
   else toast(S.lang==='en'?'Better luck tomorrow! 🍀':'حظاً أوفر غداً! 🍀','twarn');
   initSpinTimer();const btn=$('spinBtn');if(btn){btn.disabled=false;btn.style.opacity='1';}
@@ -1838,10 +1879,11 @@ window.claimStreak=async()=>{
   const r=await wkCall('/account/streak',{});
   if(r.data&&r.data.ok){
     S.udata.streak=r.data.streak;S.udata.lastLogin=r.data.lastLogin;S.udata.points=r.data.points;
-    toast(`${t('t_streak_reward')} +${r.data.bonus} ${t('t_pts')} 🔥`,'tok');if(navigator.vibrate)navigator.vibrate([10,30,10,50]);fireConfetti(20);renderRewardsPage();checkAchievements();
+    toast(`${t('t_streak_reward')} +${r.data.bonus} ${t('t_pts')} 🔥${r.data.week?(S.lang==='en'?' · 7-day bonus!':' · مكافأة الأسبوع!'):''}`,'tok');if(navigator.vibrate)navigator.vibrate([10,30,10,50]);fireConfetti(20);renderRewardsPage();checkAchievements();
     const btn=$('claimBtn');if(btn){btn.disabled=true;btn.style.opacity='.5';}
   }else if(r.data&&r.data.reason==='paused'){S.pointsOff=true;toast(t('t_pts_paused'),'twarn');}
   else if(r.data&&r.data.reason==='done'){S.udata.lastLogin=algiersDay();toast(t('t_streak_done'),'twarn');renderRewardsPage();}
+  else if(r.data&&r.data.reason==='device_limit')toast(t('t_device_limit'),'twarn');
   else toast(t('t_error'),'terr');
 };
 
@@ -1860,8 +1902,10 @@ async function loadRewards(force){
   const r=await wkCall('/account/rewards',{});
   const d=r.data;
   if(d&&d.ok&&d.paused===true)S.pointsOff=true;
-  if(d&&d.ok&&Array.isArray(d.rewards)&&Number.isFinite(d.points)&&Number.isFinite(d.redeemablePts)){RW={points:d.points,redeemablePts:d.redeemablePts,lockedPts:Math.max(0,d.points-d.redeemablePts),ptDZD:d.ptDZD||10,refMaxPts:Number(d.refMaxPts)||0,refMinOrderDZD:Number(d.refMinOrderDZD)||0,rewards:d.rewards.filter(x=>x&&typeof x.id==='string'&&Number.isFinite(x.pts)&&x.pts>0),tier:d.tier&&typeof d.tier.id==='string'?d.tier:null,nextTier:d.nextTier&&typeof d.nextTier.id==='string'?d.nextTier:null,next:d.next&&typeof d.next.id==='string'?d.next:null,expiresAt:Number(d.expiresAt)||0,boost:d.boost&&Number(d.boost.until)>Date.now()?d.boost:null,mkt:d.mkt===true};RW_T=Date.now();S.udata.points=d.points;}
-  renderLevelBadge();renderMilestones();initReferral();renderMissions('missionsWrap');renderMissions('missionsWrapRw');
+  if(d&&d.ok&&Array.isArray(d.rewards)&&Number.isFinite(d.points)&&Number.isFinite(d.redeemablePts)){RW={points:d.points,redeemablePts:d.redeemablePts,lockedPts:Math.max(0,d.points-d.redeemablePts),ptDZD:d.ptDZD||10,refMaxPts:Number(d.refMaxPts)||0,refMinOrderDZD:Number(d.refMinOrderDZD)||0,rewards:d.rewards.filter(x=>x&&typeof x.id==='string'&&Number.isFinite(x.pts)&&x.pts>0),tier:d.tier&&typeof d.tier.id==='string'?d.tier:null,nextTier:d.nextTier&&typeof d.nextTier.id==='string'?d.nextTier:null,next:d.next&&typeof d.next.id==='string'?d.next:null,expiresAt:Number(d.expiresAt)||0,boost:d.boost&&Number(d.boost.until)>Date.now()?d.boost:null,mkt:d.mkt===true,
+    /* the daily missions' fixed amounts; an old Worker that does not send them leaves the defaults in place */
+    checkinPts:Number.isFinite(d.checkinPts)?Math.max(0,Math.min(5,d.checkinPts)):DEF_FREE.checkinPts,weekBonusPts:Number.isFinite(d.weekBonusPts)?Math.max(0,Math.min(20,d.weekBonusPts)):DEF_FREE.weekBonusPts,wheelPts:Number.isFinite(d.wheelPts)?Math.max(0,Math.min(10,d.wheelPts)):DEF_FREE.wheelPts};RW_T=Date.now();S.udata.points=d.points;}
+  renderLevelBadge();renderMilestones();initReferral();renderMissions('missionsWrap');renderMissions('missionsWrapRw');renderStreak();
 }
 function renderMilestones(){
   const container=$('milestonesGrid');if(!container)return;
@@ -1989,6 +2033,15 @@ async function processReferral(){
   else if(r.data&&(r.data.reason==='already'))LS.setItem(k,'1');
 }
 
+/* A random id this browser keeps (localStorage). Several ACCOUNTS behind one id = farming; the Worker stores it only hashed. Clearing storage makes a new id — it is a speed bump, not a lock. */
+function getDeviceId(){
+  try{let d=LS.getItem('gq_did');if(d&&/^[a-f0-9]{32}$/.test(d))return d;
+    const a=new Uint8Array(16);crypto.getRandomValues(a);d=Array.from(a).map(b=>b.toString(16).padStart(2,'0')).join('');LS.setItem('gq_did',d);return d;}catch(e){return '';}
+}
+/* SHA-256 of the receipt file exactly as the customer picked it (before it is shrunk): the same screenshot re-sent from another phone/browser still matches. */
+async function fileHash(file){
+  try{if(!file||file.size>8*1024*1024)return '';const b=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('');}catch(e){return '';}
+}
 async function getFingerprint(){
   const data=[navigator.userAgent,navigator.language,screen.width,screen.height,Intl.DateTimeFormat().resolvedOptions().timeZone,navigator.hardwareConcurrency||'',navigator.deviceMemory||''].join('|');
   const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(data));
@@ -1997,7 +2050,7 @@ async function getFingerprint(){
 
 async function checkAbuse(){
   if(!S.user)return;
-  try{const fp=await getFingerprint();wkCall('/account/fp',{fp:fp.slice(0,16)});}catch(e){}
+  try{const fp=await getFingerprint();wkCall('/account/fp',{fp:fp.slice(0,16),did:getDeviceId()});}catch(e){}
 }
 
 /* ══════════════════════════════════════════

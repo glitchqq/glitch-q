@@ -23,6 +23,9 @@
     refMinOrderDZD: 2000,  // the friend's first order must be at least this to count
     ptDZD: 10,             // 1 point = 10 DZD of retail value
     expiryMonths: 12,      // points (and the reward pool behind them) lapse after this many months WITHOUT a delivered purchase; 0 = never
+    checkinPts: 1,         // daily check-in: fixed points every day (0–5)
+    weekBonusPts: 3,       // extra points on every 7th consecutive check-in day (0–20)
+    wheelPts: 2,           // the daily wheel: fixed points per spin (0–10); free points never enter the reward pool
     rewards: [
       { id: 'r5', name: 'بطاقة PS Store 5€', nameEn: 'PS Store 5€ card', priceDZD: 1600 },
       { id: 'r15', name: 'بطاقة PS Store 15€', nameEn: 'PS Store 15€ card', priceDZD: 4500 },
@@ -44,7 +47,10 @@
       refMaxPts: Math.floor(num(r.refMaxPts, DEFAULTS.refMaxPts, 0, 5000)),
       refMinOrderDZD: Math.floor(num(r.refMinOrderDZD, DEFAULTS.refMinOrderDZD, 0, 1e6)),
       ptDZD: Math.floor(num(r.ptDZD, DEFAULTS.ptDZD, 1, 1000)),
-      expiryMonths: Math.floor(num(r.expiryMonths, DEFAULTS.expiryMonths, 0, 36))
+      expiryMonths: Math.floor(num(r.expiryMonths, DEFAULTS.expiryMonths, 0, 36)),
+      checkinPts: Math.floor(num(r.checkinPts, DEFAULTS.checkinPts, 0, 5)),
+      weekBonusPts: Math.floor(num(r.weekBonusPts, DEFAULTS.weekBonusPts, 0, 20)),
+      wheelPts: Math.floor(num(r.wheelPts, DEFAULTS.wheelPts, 0, 10))
     };
     if (e.earnPct + e.refPct > 90) e.refPct = Math.max(0, 90 - e.earnPct);   // the store always keeps at least 10% of the profit
     var list = Array.isArray(r.rewards) ? r.rewards : DEFAULTS.rewards;
@@ -180,11 +186,22 @@
     });
   }
 
+  /* The most a customer can collect from the daily missions if he never misses a day (30-day month: 30 check-ins, 4 weekly bonuses, 30 spins).
+     These points are FREE: they never enter the reward pool, so they stay locked until real purchases fund them — this is the notional value, not money paid. */
+  function freePts(e) {
+    var perWeek = 7 * (e.checkinPts + e.wheelPts) + e.weekBonusPts, perMonth = 30 * (e.checkinPts + e.wheelPts) + 4 * e.weekBonusPts;
+    var cheapest = e.rewards && e.rewards.length ? Math.min.apply(null, e.rewards.map(function (r) { return rewardPts(r, e); })) : 0;
+    return { perDay: e.checkinPts + e.wheelPts, perWeek: perWeek, perMonth: perMonth, valueMonthDZD: perMonth * e.ptDZD,
+             daysToCheapest: cheapest && perMonth ? Math.ceil(cheapest / (perMonth / 30)) : 0, cheapest: cheapest };
+  }
+
   /* Plain-language problems with a configuration (empty list = safe). */
   function audit(e, prods, rates) {
     var out = [];
     var cheapest = e.rewards.length ? Math.min.apply(null, e.rewards.map(function (r) { return rewardPts(r, e); })) : 0;
     if (e.earnPct + e.refPct > 90) out.push({ level: 'err', msg: 'مجموع نسبتي النقاط والإحالة يتجاوز 90% من الربح.' });
+    var fp = freePts(e);
+    if (fp.cheapest && fp.daysToCheapest && fp.daysToCheapest < 45) out.push({ level: 'warn', msg: 'النقاط المجانية اليومية تكفي لأرخص مكافأة (' + fp.cheapest + ' نقطة) خلال ' + fp.daysToCheapest + ' يوماً فقط — تبقى مقفلة حتى تأتي مشتريات حقيقية، لكن الأفضل أن تكون المدة أطول من 45 يوماً.' });
     if (cheapest && e.refMaxPts >= cheapest * 0.6) out.push({ level: 'warn', msg: 'سقف نقاط الإحالة (' + e.refMaxPts + ') قريب من سعر أرخص مكافأة (' + cheapest + ' نقطة): صديقان قد يكفيان لبطاقة. خفّضه ليبقى أقل من ' + Math.floor(cheapest * 0.6) + '.' });
     (e.rewards || []).forEach(function (r) {
       var linked = (prods || []).filter(function (p) { return p.id === r.prodId; })[0];
@@ -197,6 +214,6 @@
   }
 
   return { TIERS: TIERS, tierIndex: tierIndex, tierOf: tierOf, nextTier: nextTier, effEarnPct: effEarnPct, expiryAt: expiryAt, nextReward: nextReward, liability: liability,
-           DEFAULTS: DEFAULTS, normEcon: normEcon, listPrice: listPrice, unitCost: unitCost, orderProfit: orderProfit,
+           DEFAULTS: DEFAULTS, normEcon: normEcon, freePts: freePts, listPrice: listPrice, unitCost: unitCost, orderProfit: orderProfit,
            earnPts: earnPts, refPts: refPts, rewardPts: rewardPts, redeemablePts: redeemablePts, simulate: simulate, audit: audit };
 });

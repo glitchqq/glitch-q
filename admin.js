@@ -17,6 +17,7 @@ async function adminSendCode(p){
     const r=await fetch(WORKER+'/admin/send-code',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({idToken:tok},p))});
     const j=await r.json().catch(()=>({}));
     if(r.ok&&j.ok)return{ok:true,to:j.to};
+    if(r.status===409&&j.hold)return{ok:false,hold:true,error:'الطلب محجوز للمراجعة (مكافحة الاحتيال): تأكد من الدفع في BaridiMob ثم افكّ الحجز من تبويب «مكافحة الاحتيال»'};
     return{ok:false,error:MAIL_ERR[j.error]||j.error||('خطأ '+r.status)};
   }catch(e){return{ok:false,error:'تعذّر الاتصال بالخادم'};}
 }
@@ -150,6 +151,7 @@ async function refreshAll(){const on=document.querySelector('.tab-panel.on')?.id
 /* ══ DASHBOARD ══ */
 const STATUS_AR={pending:'قيد المراجعة',processing:'معالجة',done:'مكتمل',rejected:'مرفوض'};
 async function loadDashboard(){
+  try{qsLoad();}catch(e){}
   try{
     const[ordersSnap,usersSnap,ratingsSnap,reportsSnap,statsSnap]=await Promise.all([
       db.collection('orders').get(),db.collection('users').get(),
@@ -169,6 +171,7 @@ async function loadDashboard(){
     setVal('st-rating',avgRating);setVal('st-visits',visits.toLocaleString());setVal('st-reports',reportsSnap.size);
     document.getElementById('sbPendingBadge').textContent=pending;
     document.getElementById('sbReportBadge').textContent=reportsSnap.size;
+    try{frSidebar(orders);}catch(e){}
     window._dash={orders,users:custDocs.map(d=>({id:d.id,...d.data()}))};   /* feeds the quick-search palette and the charts */
     try{renderInsights(orders,window._dash.users);}catch(e){console.error('insights',e);}
     // Recent orders
@@ -225,6 +228,7 @@ function renderOrders(){
             ${o.senderName?`<span><i class="fa-solid fa-signature"></i>${san(o.senderName)}</span>`:''}
             ${o.coupon?`<span><i class="fa-solid fa-ticket"></i>${san(o.coupon)}</span>`:''}
           </div>
+          ${typeof frOrderNote==='function'?frOrderNote(o):''}
         </div>
         <span class="badge ${sc}">${stxt}</span>
       </div>
@@ -239,6 +243,7 @@ function renderOrders(){
     `;
     el.appendChild(card);
   });
+  try{frSidebar(allOrders);}catch(e){}
 }
 
 function filterOrders(f,btn){currentOrderFilter=f;document.querySelectorAll('#tab-orders .filter-btn').forEach(b=>b.classList.remove('on'));btn.classList.add('on');renderOrders();}
@@ -355,7 +360,7 @@ function codeUntil(ms){const d=new Date((ms||Date.now())+3600000);const y=d.getU
    never cost the store more than the store earned. The invited friend's FIRST delivered order also pays the person
    who invited him, from that order's profit, capped per friend. The `awarded` flag makes a second call harmless.
    The profit figures go to order_econ/{orderId} (owner-only), never onto the order the customer can read. */
-async function completeOrder(orderId,notif){
+async function completeOrder(orderId,notif,opts){
   const FV=firebase.firestore.FieldValue;
   const e=await ensureEcon();
   if(e._failed)throw new Error('تعذّر قراءة قواعد النقاط — لم يُسلَّم الطلب. أعد المحاولة');
@@ -366,14 +371,19 @@ async function completeOrder(orderId,notif){
   return db.runTransaction(async tx=>{
     const os=await tx.get(oref);if(!os.exists)throw new Error('الطلب غير موجود');
     const o=os.data();const uid=o.userId;
-    let uref=null,us=null,rref=null,rs=null;
+    let uref=null,us=null,rref=null,rs=null,refSkipped=false;
     if(o.awarded===false&&uid&&uid!=='guest'){   /* only orders created by the new Worker carry awarded:false; older orders were already paid when they were placed */
       uref=db.collection('users').doc(uid);us=await tx.get(uref);
       const u=us.exists?us.data():null;
-      if(!paused&&u&&u.referredBy&&u.referredBy!==uid&&!u.refRewarded&&(Number(o.totalDZD)||0)>=e.refMinOrderDZD){rref=db.collection('users').doc(u.referredBy);rs=await tx.get(rref);}
+      if(!paused&&u&&u.referredBy&&u.referredBy!==uid&&!u.refRewarded&&(Number(o.totalDZD)||0)>=e.refMinOrderDZD){
+        /* fraud engine: no referral bonus when the two accounts are linked (same device / phone / inbox …). Unreadable flag → no bonus (safe side; the order itself is unaffected). */
+        let blocked=!!(o.risk&&Array.isArray(o.risk.why)&&o.risk.why.some(w=>String(w).split(':')[0]==='ref_link'));
+        if(!blocked){try{const fz=await tx.get(db.collection('fraud_users').doc(uid));blocked=fz.exists&&fz.data().refBlocked===true;}catch(er){blocked=true;}}
+        if(blocked)refSkipped=true;else{rref=db.collection('users').doc(u.referredBy);rs=await tx.get(rref);}
+      }
     }
     /* the deadline is fixed the first time the order is delivered; a later re-send never extends it */
-    const upd0=o.awarded===false?{status:'done',awarded:true}:{status:'done'};if(!o.doneAt)upd0.doneAt=Date.now();   /* doneAt: the 2-day thank-you message counts from the FIRST delivery */
+    const upd0=o.awarded===false?{status:'done',awarded:true}:{status:'done'};if(!o.doneAt)upd0.doneAt=Date.now();if(opts&&opts.release&&o.hold===true){upd0.hold=false;upd0.holdReleasedAt=Date.now();}   /* doneAt: the 2-day thank-you message counts from the FIRST delivery */
     if(!o.codeValidUntil)upd0.codeValidUntil=(notif&&notif.until)||codeUntil();
     tx.update(oref,upd0);
     if(us&&us.exists){
@@ -399,7 +409,7 @@ async function completeOrder(orderId,notif){
         tx.update(rref,{points:FV.increment(rp),rewardPool:FV.increment(rp*e.ptDZD),referrals:FV.increment(1),refPoints:FV.increment(rp)});
       }
       tx.update(uref,upd);
-      tx.set(db.collection('order_econ').doc(orderId),{orderId,userId:uid,revenue:pr.revenue,cost:pr.cost,profit:pr.profit,estimated:pr.estimated,pts,refPts:rp,paused,tier:tier.id,extraPP:extra,effPct:GQEcon.effEarnPct(e,extra),boostUsed,refUserId:(rs&&rs.exists)?u_ref(us):null,ptDZD:e.ptDZD,earnPct:e.earnPct,refPct:e.refPct,ts:FV.serverTimestamp()});
+      tx.set(db.collection('order_econ').doc(orderId),{orderId,userId:uid,revenue:pr.revenue,cost:pr.cost,profit:pr.profit,estimated:pr.estimated,pts,refPts:rp,paused,tier:tier.id,extraPP:extra,effPct:GQEcon.effEarnPct(e,extra),boostUsed,refUserId:(rs&&rs.exists)?u_ref(us):null,refSkipped,ptDZD:e.ptDZD,earnPct:e.earnPct,refPct:e.refPct,ts:FV.serverTimestamp()});
     }else if(notif&&uid&&uid!=='guest'){
       tx.update(db.collection('users').doc(uid),{notifications:FV.arrayUnion(notif),lastPurchaseAt:Date.now(),cartAt:0});
     }
@@ -411,10 +421,12 @@ async function confirmDelivery(){
   const rc=readCodes('cm');if(!rc)return;const{codes,vals,note}=rc;
   const{orderId,product,contact}=currentOrderForDelivery||{};if(!orderId)return;
   try{
-    const notif={title:`طلبك جاهز — ${product} 🧾 فاتورتك متوفرة في حسابك`,code:codesNotice(codes,note,vals),date:new Date().toLocaleDateString('ar'),until:codeUntil(),read:false};
-    await completeOrder(orderId,notif);
+    const gate=await frGate(orderId);if(!gate.ok)return;   /* a held order is only delivered after the owner confirms he saw the money in BaridiMob */
+    const notif={title:`طلبك جاهز — ${product} 🧾 فاتورتك متوفرة في حسابك`,code:codesNotice(codes,note,vals),date:new Date().toLocaleDateString('ar'),until:codeUntil(),read:false,inv:orderId};
+    await completeOrder(orderId,notif,{release:gate.release});
+    if(gate.release)frResolveFor(orderId);
     allOrders=allOrders.map(o=>o.id===orderId?{...o,status:'done'}:o);renderOrders();
-    const m=await adminSendCode({orderId,codes,note,product});
+    const m=await adminSendCode({orderId,codes,note,product,override:gate.release});
     await adminNotify(`✅ تم التسليم!\n🆔 ${orderId}\n🎮 ${product}\n🔑 ${codesTelegram(codes,vals)}\n📧 ${contact}\n${m.ok?'✉️ أُرسل الإيميل إلى '+m.to:'⚠️ فشل إيميل الكود: '+m.error}`);
     if(m.ok){closeConfirmModal();aToast((codes.length>1?`تم التأكيد وأُرسلت ${codes.length} أكواد إلى `:'تم التأكيد وأُرسل الكود إلى ')+m.to,'ok');await loadDashboard();}
     else aToast('تم تأكيد الطلب وظهر الكود في حساب العميل، لكن فشل الإيميل: '+m.error+'. اضغط الزر لإعادة المحاولة','warn');
@@ -1105,7 +1117,7 @@ async function writeBan(uid,reason,key){
   try{await db.collection('banned_users').doc(uid).set({reason,date:new Date().toLocaleDateString('ar'),until:banUntil(key),by:'admin'});aToast(`تم الحظر — ${(BAN_DURS.find(d=>d[0]===key)||[])[1]||''}`,'ok');return true;}
   catch(e){aToast('تعذّر الحظر: '+errCode(e),'err');return false;}
 }
-function refreshBanViews(){loadBannedMap().then(()=>{renderUsers();if(!document.getElementById('tab-abuse')?.classList.contains('hidden')&&document.getElementById('bannedList'))loadBanned();});}
+function refreshBanViews(){loadBannedMap().then(()=>{renderUsers();try{if(document.getElementById('tab-abuse')?.classList.contains('on'))loadFraudCenter();}catch(e){}if(!document.getElementById('tab-abuse')?.classList.contains('hidden')&&document.getElementById('bannedList'))loadBanned();});}
 
 /* ── delete an account (sign-in + profile; the orders stay) ── */
 async function openDeleteUser(uid){
@@ -1176,10 +1188,16 @@ async function deleteReview(id){if(!confirm('حذف؟'))return;try{await db.coll
 async function loadNewsletter(){
   const el=document.getElementById('nlList');el.innerHTML=loading();
   try{
-    const snap=await db.collection('newsletter').orderBy('date','desc').get();
-    window.nlCount=snap.size;document.getElementById('nlStats').innerHTML=`<span class="badge badge-info">${esc(snap.size)} مشترك</span>`;
+    /* no orderBy: a row without a "date" field (an old one) would silently disappear from an ordered query */
+    const snap=await db.collection('newsletter').get();
+    const by=new Map();let dup=0;
+    snap.docs.forEach(d=>{const e=String(d.data().email||'').trim().toLowerCase();if(!e)return;const k=canonEmail(e);if(by.has(k)){dup++;return;}by.set(k,{email:e,date:String(d.data().date||'')});});
+    const rows=[...by.values()].sort((a,b)=>b.date.localeCompare(a.date));
+    window.nlCount=rows.length;
+    document.getElementById('nlStats').innerHTML=`<span class="badge badge-info">${esc(rows.length)} مشترك</span>`+(dup?` <span class="badge badge-warn">${esc(dup)} تكرار</span> <button id="nlCleanBtn" onclick="nlClean()" class="btn btn-o btn-sm" style="margin-inline-start:6px"><i class="fa-solid fa-broom"></i> تنظيف التكرار</button>`:'');
     el.innerHTML='';
-    snap.docs.forEach((d,i)=>{const div=document.createElement('div');div.style.cssText='display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:rgba(124,156,255,.04);border-radius:8px;margin-bottom:5px;font-size:12px';div.innerHTML=`<span>${esc(i+1)}. ${san(d.data().email||'')}</span><button onclick="copyText('${jsq(d.data().email||'')}')" class="btn btn-o btn-sm" style="padding:4px 8px"><i class="fa-solid fa-copy"></i></button>`;el.appendChild(div);});
+    rows.forEach((r,i)=>{const div=document.createElement('div');div.style.cssText='display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:rgba(124,156,255,.04);border-radius:8px;margin-bottom:5px;font-size:12px';div.innerHTML=`<span>${esc(i+1)}. ${san(r.email)}</span><button onclick="copyText('${jsq(r.email)}')" class="btn btn-o btn-sm" style="padding:4px 8px"><i class="fa-solid fa-copy"></i></button>`;el.appendChild(div);});
+    if(!rows.length)el.innerHTML=empty('لا يوجد مشتركون بعد');
   }catch(e){el.innerHTML=errState('خطأ');}
 }
 function exportNL(){const items=[];document.querySelectorAll('#nlList div span:first-child').forEach(s=>items.push(s.textContent.replace(/^\d+\. /,'')));const csv='email\n'+items.map(csvCell).join('\n');const blob=new Blob([csv],{type:'text/csv'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='newsletter.csv';a.click();URL.revokeObjectURL(url);aToast('تم التصدير','ok');}
@@ -1210,6 +1228,7 @@ async function loadAbuse(){
   /* the banned list and the ban form do not depend on there being abuse flags (the old code returned early when there were none, so manual bans never showed up and could not be lifted) */
   const bd=document.getElementById('banDur');if(bd&&!bd.options.length)bd.innerHTML=banDurOptions('perm');
   loadBanned();
+  try{loadFraudCenter();}catch(e){console.error('fraud center',e);}
   try{
     const snap=await db.collection('abuse_flags').orderBy('date','desc').limit(30).get();
     el.innerHTML='';
@@ -1274,8 +1293,10 @@ async function sendCodeManual(){
   if(orderId)mp.orderId=orderId;else if(userId)mp.userId=userId;else if(contact.includes('@'))mp.to=contact;
   if(!mp.orderId&&!mp.userId&&!mp.to){aToast('أدخل رقم الطلب أو UID أو إيميل العميل','err');return;}
   try{
+    const gate=await frGate(orderId);if(!gate.ok)return;
+    if(gate.release)mp.override=true;
     const notif=(userId||orderId)?{title:`${product||'طلبك جاهز'}`,code:codesNotice(codes,note,vals),date:new Date().toLocaleDateString('ar'),until:codeUntil(),read:false}:null;
-    if(orderId)await completeOrder(orderId,notif);
+    if(orderId){await completeOrder(orderId,notif,{release:gate.release});if(gate.release)frResolveFor(orderId);}
     else if(userId)await db.collection('users').doc(userId).update({notifications:firebase.firestore.FieldValue.arrayUnion(notif)});
     const m=await adminSendCode(mp);
     await adminNotify(`✅ إرسال كود يدوي\n🎮 ${product}\n🔑 ${codesTelegram(codes,vals)}\n📧 ${contact}\n🆔 ${orderId||'—'}\n${m.ok?'✉️ أُرسل الإيميل إلى '+m.to:'⚠️ فشل الإيميل: '+m.error}`);
@@ -1348,8 +1369,9 @@ async function togglePointsOff(){
   if(on&&!confirm('إيقاف نظام النقاط؟ لن تُمنح نقاط ولن يستبدل أحد مكافأة حتى تعيد تشغيله، والطلبات التي تُسلَّم أثناء الإيقاف لا تأخذ نقاطاً بأثر رجعي.')){el.checked=false;return;}
   try{await db.collection('settings').doc('maintenance').set({pointsOff:on},{merge:true});aToast(on?'تم إيقاف نظام النقاط':'تم تشغيل نظام النقاط','ok');}
   catch(e){el.checked=!on;aToast('تعذّر الحفظ: '+errCode(e),'err');}
+  try{qsLoad();}catch(e){}
 }
-async function toggleMaintenance(){const on=document.getElementById('maintenanceMode').checked;try{await db.collection('settings').doc('maintenance').set({active:on},{merge:true});aToast(on?'وضع الصيانة مفعّل':'الموقع متاح','ok');}catch(e){aToast('خطأ','err');}}
+async function toggleMaintenance(){const on=document.getElementById('maintenanceMode').checked;try{await db.collection('settings').doc('maintenance').set({active:on},{merge:true});aToast(on?'وضع الصيانة مفعّل':'الموقع متاح','ok');}catch(e){aToast('خطأ','err');}try{qsLoad();}catch(e){}}
 async function resetVisitors(){if(!confirm('إعادة تعيين عداد الزيارات إلى صفر؟'))return;try{await db.collection('settings').doc('stats').set({visitors:0});aToast('تم إعادة التعيين','ok');}catch(e){aToast('خطأ','err');}}
 async function saveTicker(){const txt=document.getElementById('tickerTxt').value.trim();if(!txt){aToast('أدخل النص','err');return;}try{await db.collection('settings').doc('ticker').set({text:txt});aToast('تم حفظ النص','ok');}catch(e){aToast('خطأ','err');}}
 

@@ -19,6 +19,10 @@
 <meta name="apple-mobile-web-app-title" content="GQ Admin">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" media="print" onload="this.media='all'">
 <link rel="preload" href="assets/fonts/IBMPlexSansArabic-Regular.woff" as="font" type="font/woff" crossorigin>
+<link rel="preconnect" href="https://www.gstatic.com">
+<link rel="preload" href="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js" as="script">
+<link rel="preload" href="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js" as="script">
+<link rel="preload" href="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js" as="script">
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js" defer></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js" defer></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js" defer></script>
@@ -128,6 +132,12 @@ kbd{font-family:var(--f);font-size:10.5px;font-weight:600;color:var(--dim);borde
 @keyframes pgIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 
 /* ══ STAT TILES ══ */
+.qs-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.qs-tile{border:1px solid var(--brd);background:var(--d3);padding:12px 14px;border-radius:2px;min-width:0}
+.qs-top{display:flex;align-items:center;gap:10px;font-size:14px}
+.qs-st{margin-top:8px;font-size:12.5px;color:var(--mid);line-height:1.7}
+.qs-tile.on{border-color:rgba(40,200,138,.45)}.qs-tile.warn{border-color:rgba(255,190,70,.55)}.qs-tile.warn .qs-st{color:#FFBE46}.qs-tile.bad{border-color:rgba(255,92,108,.5)}.qs-tile.bad .qs-st{color:var(--red)}
+@media(max-width:900px){.qs-grid{grid-template-columns:1fr}}
 .stats-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
 .stat-card{background:var(--d2);border:1px solid var(--brd);border-radius:2px;padding:16px;position:relative;transition:border-color .15s}
 .stat-card:hover{border-color:var(--brdh)}
@@ -235,6 +245,13 @@ kbd{font-family:var(--f);font-size:10.5px;font-weight:600;color:var(--dim);borde
 .prod-thumb-ps{background:#0F1A3C;color:#35E0F2}
 .prod-thumb-plus{background:#271D08;color:#F4B63E}
 .prod-thumb-game{background:#0C2528;color:#35E0F2}
+.ai-box{border:1px solid rgba(155,107,255,.35);background:rgba(155,107,255,.06);padding:12px 14px;margin-bottom:16px;border-radius:2px}
+.ai-head{font-weight:700;font-size:13.5px;margin-bottom:8px;color:var(--text)}.ai-head i{color:#B692FF;margin-inline-end:6px}
+.ai-msg{margin-top:8px;font-size:12.5px;line-height:1.8;color:var(--mid)}.ai-msg.bad{color:var(--red)}.ai-msg.warn{color:#FFBE46}.ai-msg.ok{color:#28C88A}
+.fr-why{margin:6px 0 0;padding:0;list-style:none;font-size:12px;color:var(--red);line-height:1.8}
+.fr-why li::before{content:"•";margin-inline-end:6px}
+.fr-note{font-size:12px;margin-top:6px;line-height:1.7}
+.fr-card{border-color:rgba(255,92,108,.4)}
 .abuse-item{background:rgba(255,92,108,.06);border:1px solid rgba(255,92,108,.28);border-radius:2px;padding:14px;margin-bottom:10px}
 .abuse-header{display:flex;align-items:center;gap:10px;margin-bottom:8px}
 .abuse-high{background:rgba(255,92,108,.16);color:var(--red);padding:2px 8px;border-radius:2px;font-size:11px;font-weight:700}
@@ -423,6 +440,12 @@ body{background:radial-gradient(900px 520px at 100% -10%,rgba(212,6,42,.16),tran
 .btn:disabled,.btn[disabled]{opacity:.38;cursor:not-allowed;filter:grayscale(.55);box-shadow:none;transform:none}
 .ln-check{margin:14px 0 8px;font-size:13px;line-height:2}.ln-check div{display:flex;align-items:center;gap:8px;color:var(--mid)}.ln-check .ok{color:var(--green)}.ln-check i{width:16px}
 .nl-frame{width:100%;height:620px;border:1px solid var(--brd);border-radius:12px;background:#050507}
+.nl-sch{display:inline-flex;border:1px solid var(--brd);border-radius:10px;overflow:hidden}.nl-sch button{background:transparent;border:0;color:var(--dim);padding:6px 12px;font:inherit;font-size:12px;cursor:pointer}.nl-sch button.on{background:rgba(245,34,63,.16);color:#fff}
+.nl-hint{font-size:11.5px;margin-top:5px;line-height:1.6}.nl-hint.ok{color:var(--green)}.nl-hint.bad{color:var(--red)}
+.dg-row{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--brd);border-radius:10px;margin-bottom:8px;font-size:12.5px;line-height:1.7}
+.dg-row i{margin-top:3px}.dg-row b{display:block;color:var(--text)}.dg-row .fix{color:var(--mid);font-size:12px;margin-top:2px}
+.dg-ok i{color:var(--green)}.dg-warn{border-color:rgba(255,184,76,.45)}.dg-warn i{color:var(--amber)}.dg-bad{border-color:rgba(255,92,108,.5)}.dg-bad i{color:var(--red)}
+.dg-log{width:100%;border-collapse:collapse;font-size:12px}.dg-log td{padding:6px 8px;border-bottom:1px solid var(--brd)}
 
 /* device compatibility (see style.css): no text inflation, dark native controls, no iOS focus-zoom, sidebar not hidden under the mobile toolbar */
 :root{color-scheme:dark}
@@ -474,7 +497,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
       <button class="sb-item" onclick="switchTab('newsletter')"><i class="fa-solid fa-envelope"></i> النشرة البريدية</button>
       <div class="sb-section">الدعم والأمان</div>
       <button class="sb-item" onclick="switchTab('reports')"><i class="fa-solid fa-flag"></i> البلاغات <span class="sb-badge" id="sbReportBadge" style="background:var(--red)">0</span></button>
-      <button class="sb-item" onclick="switchTab('abuse')"><i class="fa-solid fa-shield-halved"></i> مكافحة الاحتيال</button>
+      <button class="sb-item" onclick="switchTab('abuse')"><i class="fa-solid fa-shield-halved"></i> مكافحة الاحتيال <span class="sb-badge" id="sbFraudBadge" style="background:var(--red);color:#fff;display:none">0</span></button>
       <div class="sb-section">الإعدادات</div>
       <button class="sb-item" onclick="switchTab('faq')"><i class="fa-solid fa-circle-question"></i> الأسئلة الشائعة</button>
       <button class="sb-item" onclick="switchTab('send')"><i class="fa-solid fa-paper-plane"></i> إرسال كود يدوي</button>
@@ -506,6 +529,25 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 
       <!-- DASHBOARD -->
       <div id="tab-dashboard" class="tab-panel on">
+        <!-- QUICK SWITCHES: the three things the owner reaches for in a hurry (they used to sit at the bottom of Settings) -->
+        <div class="sec qs" id="quickSw">
+          <div class="sec-title"><i class="fa-solid fa-toggle-on"></i> مفاتيح سريعة</div>
+          <div class="qs-grid">
+            <div class="qs-tile" id="qsMaintTile">
+              <div class="qs-top"><label class="toggle"><input type="checkbox" id="qsMaint" onchange="qsMaint()" aria-label="وضع الصيانة"><span class="toggle-sl"></span></label><b>وضع الصيانة</b></div>
+              <div class="qs-st" id="qsMaintSt">جارٍ القراءة…</div>
+            </div>
+            <div class="qs-tile" id="qsPtsTile">
+              <div class="qs-top"><label class="toggle"><input type="checkbox" id="qsPts" onchange="qsPts()" aria-label="نظام النقاط والمكافآت"><span class="toggle-sl"></span></label><b>نظام النقاط والمكافآت</b></div>
+              <div class="qs-st" id="qsPtsSt">جارٍ القراءة…</div>
+            </div>
+            <div class="qs-tile" id="qsPushTile">
+              <div class="qs-top"><i class="fa-solid fa-bell" style="color:var(--cyan)"></i><b>إشعارات الطلبات على جوالك</b></div>
+              <div class="qs-st" id="qsPushSt">جارٍ الفحص…</div>
+              <button id="qsPushBtn" class="btn btn-c" style="display:none;margin-top:8px" onclick="qsPushGo()"></button>
+            </div>
+          </div>
+        </div>
         <div class="stats-row">
           <div class="stat-card"><span class="stat-ico"><i class="fa-solid fa-inbox"></i></span><span class="stat-val" id="st-orders">—</span><span class="stat-lbl">إجمالي الطلبات</span></div>
           <div class="stat-card act"><span class="stat-ico"><i class="fa-solid fa-hourglass-half"></i></span><span class="stat-val" id="st-pending">—</span><span class="stat-lbl">قيد المراجعة</span></div>
@@ -745,6 +787,14 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
             <div style="flex:1"><label class="form-label">انتهاء صلاحية النقاط بعد (أشهر بلا شراء مُسلَّم) — 0 = لا تنتهي أبداً</label><input type="number" id="ecExpiry" class="adm-inp" min="0" max="36" oninput="ecoDirty()"></div>
             <div style="flex:1"></div>
           </div>
+          <div class="sec-title" style="margin-top:18px"><i class="fa-solid fa-calendar-check"></i> المهام اليومية — نقاط ثابتة</div>
+          <p class="pf-hint" style="margin-bottom:10px">أرقام ثابتة تظهر للزبون كما هي (لا نطاقات ولا حظ). هذه نقاط <b>مجانية</b>: لا تدخل صندوق المكافآت، فتبقى مقفلة حتى تأتي مشتريات حقيقية تموّلها — لذلك لا خسارة عليك مهما جمع.</p>
+          <div class="form-row">
+            <div style="flex:1"><label class="form-label">تسجيل الدخول اليومي (نقاط كل يوم، 0–5)</label><input type="number" id="ecCheckin" class="adm-inp" min="0" max="5" oninput="ecoDirty()"></div>
+            <div style="flex:1"><label class="form-label">مكافأة اليوم السابع المتتالي (نقاط إضافية، 0–20)</label><input type="number" id="ecWeek" class="adm-inp" min="0" max="20" oninput="ecoDirty()"></div>
+            <div style="flex:1"><label class="form-label">العجلة اليومية (نقاط ثابتة كل 24 ساعة، 0–10)</label><input type="number" id="ecWheel" class="adm-inp" min="0" max="10" oninput="ecoDirty()"></div>
+          </div>
+          <div class="adm-card" id="ecFree" style="margin-top:8px"></div>
           <p class="pf-hint" style="margin-top:6px">كل طلب يُسلَّم يعيد العدّاد من جديد. الانتهاء يُصفّر النقاط وحصّتها من «صندوق المكافآت» معاً، فلا يبقى على المتجر أي التزام. تُخبَر الزبائن قبل الانتهاء برسالة (إن فعّلتَ الرسائل أدناه).</p>
         </div>
 
@@ -881,6 +931,18 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
       <div id="tab-newsletter" class="tab-panel">
         <div class="sec" id="nlComposer">
           <div class="sec-title"><i class="fa-solid fa-pen-to-square"></i> اكتب نشرة جديدة</div>
+          <div class="ai-box" id="aiNlBox">
+            <div class="ai-head"><i class="fa-solid fa-wand-magic-sparkles"></i> مساعد الكتابة (ذكاء اصطناعي)</div>
+            <label class="form-label" for="aiNlBrief">اكتب عنوان النشرة أو صِفها بكلماتك</label>
+            <textarea id="aiNlBrief" class="adm-inp" rows="3" maxlength="1500" style="min-height:70px;resize:vertical" placeholder="مثال: عرض نهاية الأسبوع على بطاقات 20€ و50€، التسليم خلال دقائق&#10;أو للتعديل: «اجعل النص أقصر وأكثر حماساً» / «ترجمه للإنجليزية»"></textarea>
+            <div class="form-row" style="align-items:flex-end;margin-top:8px">
+              <div style="flex:1"><label class="form-label" for="aiNlLang">لغة الكتابة</label><select id="aiNlLang" class="adm-sel" style="margin:0"><option value="ar">العربية</option><option value="en">English</option></select></div>
+              <div style="flex:2"><div class="toggle-wrap" style="margin:0"><label class="toggle"><input type="checkbox" id="aiNlCur" aria-label="ابدأ من النص الحالي"><span class="toggle-sl"></span></label><span class="toggle-lbl">ابدأ من النص الموجود أدناه (للتعديل أو الترجمة)</span></div></div>
+              <button class="btn btn-c" id="aiNlBtn" onclick="aiDraft('newsletter')"><i class="fa-solid fa-wand-magic-sparkles"></i> اكتب المسودة</button>
+            </div>
+            <div class="pf-hint" style="margin-top:8px">هذه <b>مسودة فقط</b>: لا يُرسَل شيء ولا يُغيَّر شيء في المتجر. تراجعها وتعدّلها، ثم تعاين وترسل تجربة لبريدك، وأنت من يضغط «إرسال». الذكاء الاصطناعي لا يضيف روابط ولا يعرف أسعارك: <b>راجع كل رقم</b> قبل الإرسال.</div>
+            <div id="aiNlMsg" class="ai-msg" role="status"></div>
+          </div>
           <label class="form-label" for="nlSubject">عنوان الرسالة <span class="pf-hint" style="display:inline">(يظهر كموضوع وكعنوان كبير)</span></label>
           <input type="text" id="nlSubject" class="adm-inp" maxlength="120" placeholder="مثال: عرض نهاية الأسبوع على بطاقات PlayStation" oninput="nlDirty()">
           <label class="form-label" for="nlPre" style="margin-top:12px">سطر المعاينة <span class="pf-hint" style="display:inline">(اختياري — يظهر بجانب الموضوع في قائمة البريد)</span></label>
@@ -890,14 +952,16 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           <div class="pf-hint">سطر فارغ = فقرة جديدة · ابدأ السطر بـ <b>##</b> لعنوان فرعي · الأسطر التي تبدأ بـ <b>-</b> تصير قائمة نقطية · <span id="nlLen">0</span>/6000</div>
           <div class="form-row" style="margin-top:12px">
             <div style="flex:1"><label class="form-label" for="nlCta">نص الزر (اختياري)</label><input type="text" id="nlCta" class="adm-inp" maxlength="40" placeholder="تسوّق الآن" oninput="nlDirty()"></div>
-            <div style="flex:2"><label class="form-label" for="nlCtaUrl">رابط الزر (https فقط)</label><input type="url" id="nlCtaUrl" class="adm-inp" dir="ltr" placeholder="https://glitchqq.github.io/glitch-q" oninput="nlDirty()"></div>
+            <div style="flex:2"><label class="form-label" for="nlCtaUrl">رابط الزر <span class="pf-hint" style="display:inline">(يُكمَّل بـ https:// تلقائياً)</span></label><input type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" id="nlCtaUrl" class="adm-inp" dir="ltr" placeholder="glitchqq.github.io/glitch-q" oninput="nlDirty()" onblur="nlFixUrl()"><div id="nlCtaHint" class="nl-hint"></div></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
             <button class="btn btn-o" id="nlPreviewBtn" onclick="nlPreview()"><i class="fa-solid fa-eye"></i> معاينة</button>
             <button class="btn btn-c" id="nlTestBtn" onclick="nlTest()"><i class="fa-solid fa-paper-plane"></i> إرسال تجربة إلى بريدي</button>
           </div>
           <div id="nlMsg" class="pf-hint" style="margin-top:10px"></div>
-          <div id="nlPreviewBox" style="display:none;margin-top:14px"><div class="pf-hint" style="margin-bottom:6px">هكذا ستصل الرسالة (المعاينة لا ترسل شيئاً):</div><iframe id="nlFrame" class="nl-frame" sandbox="" title="معاينة النشرة"></iframe></div>
+          <div id="nlPreviewBox" style="display:none;margin-top:14px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><span class="pf-hint" style="margin:0">هكذا ستصل الرسالة (المعاينة لا ترسل شيئاً):</span>
+            <span class="nl-sch"><button type="button" id="nlSchDark" class="on" onclick="nlScheme('dark')"><i class="fa-solid fa-moon"></i> داكن</button><button type="button" id="nlSchLight" onclick="nlScheme('light')"><i class="fa-solid fa-sun"></i> فاتح</button></span>
+            <span class="pf-hint" style="margin:0">التطبيق يعرض الشكل الذي يناسب وضع جوال القارئ تلقائياً.</span></div><iframe id="nlFrame" class="nl-frame" sandbox="allow-popups allow-popups-to-escape-sandbox" title="معاينة النشرة"></iframe></div>
         </div>
 
         <div class="sec" id="nlSendBox" style="border-color:rgba(245,34,63,.35)">
@@ -933,6 +997,45 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 
       <!-- ABUSE -->
       <div id="tab-abuse" class="tab-panel">
+        <div id="frCenter">
+          <div class="stats-row" id="frStats"></div>
+          <div class="sec">
+            <div class="sec-title" style="color:var(--red)"><i class="fa-solid fa-hand"></i> طلبات محجوزة تنتظر قرارك</div>
+            <p class="pf-hint" style="margin-bottom:10px">النظام لا يرفض طلباً مشكوكاً فيه من تلقاء نفسه (قد يكون زبوناً حقيقياً) — بل <b>يحجزه</b> ولا يسمح بإرسال الكود قبل أن تؤكد. الخطوة الوحيدة التي تكشف وصلاً مُعدَّلاً هي أن تتأكد بنفسك أن المبلغ وصل في BaridiMob: النظام يكشف الوصل المكرر والحسابات المرتبطة، لكنه لا يستطيع كشف صورة جرى تعديلها.</p>
+            <div id="frHeld" class="card-list"></div>
+          </div>
+          <div class="sec">
+            <div class="sec-title"><i class="fa-solid fa-triangle-exclamation"></i> تنبيهات مفتوحة</div>
+            <div id="frEvents" class="card-list"></div>
+          </div>
+          <div class="sec">
+            <div class="sec-title"><i class="fa-solid fa-sliders"></i> درجة الصرامة</div>
+            <div class="toggle-wrap" style="margin-bottom:12px">
+              <label class="toggle"><input type="checkbox" id="frOn" aria-label="تفعيل مكافحة الاحتيال"><span class="toggle-sl"></span></label>
+              <span class="toggle-lbl">تفعيل نظام مكافحة الاحتيال (يُنصح بإبقائه مفعّلاً)</span>
+            </div>
+            <div class="form-row">
+              <div style="flex:1"><label class="form-label" for="frHold">حدّ الحجز (من 100)</label><input type="number" id="frHold" class="adm-inp" min="30" max="100"></div>
+              <div style="flex:1"><label class="form-label" for="frWatch">حدّ المراقبة (من 100)</label><input type="number" id="frWatch" class="adm-inp" min="10" max="90"></div>
+              <div style="flex:1"><label class="form-label" for="frBig">«طلب كبير» لحساب جديد (دج)</label><input type="number" id="frBig" class="adm-inp" min="1000" max="1000000"></div>
+            </div>
+            <div class="form-row">
+              <div style="flex:1"><label class="form-label" for="frPend">أقصى طلبات مفتوحة للحساب</label><input type="number" id="frPend" class="adm-inp" min="1" max="20"></div>
+              <div style="flex:1"><label class="form-label" for="frDay">أقصى طلبات للحساب يومياً</label><input type="number" id="frDay" class="adm-inp" min="1" max="100"></div>
+              <div style="flex:1"><label class="form-label" for="frIp">أقصى طلبات للشبكة الواحدة يومياً</label><input type="number" id="frIp" class="adm-inp" min="3" max="500"></div>
+            </div>
+            <div class="form-row">
+              <div style="flex:1"><label class="form-label" for="frCoupon">استخدامات الكوبون للحساب (0 = بلا حد)</label><input type="number" id="frCoupon" class="adm-inp" min="0" max="50"></div>
+              <div style="flex:1"><label class="form-label" for="frFree">حسابات لكل جهاز تأخذ النقاط المجانية يومياً</label><input type="number" id="frFree" class="adm-inp" min="1" max="50"></div>
+            </div>
+            <p class="pf-hint" style="margin:6px 0 10px">الإشارات القوية (نفس الجهاز، الهاتف، صندوق البريد، وصل مكرر) تضيف درجات كبيرة؛ الضعيفة (الشبكة، البصمة) تضيف قليلاً فقط حتى لا يُظلَم زبائن يتشاركون واي فاي. كل المعرّفات تُخزَّن مشفّرة (هاش) ولا يُحفظ رقم هاتف أو IP خام.</p>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <button class="btn btn-c" onclick="frSaveCfg()"><i class="fa-solid fa-floppy-disk"></i> حفظ</button>
+              <button class="btn btn-o" onclick="frResetCfg()"><i class="fa-solid fa-rotate-left"></i> القيم الافتراضية</button>
+              <span class="pf-hint" id="frCfgMsg" role="status"></span>
+            </div>
+          </div>
+        </div>
         <div class="sec">
           <div class="sec-title"><i class="fa-solid fa-shield-halved"></i> مكافحة الاحتيال والتلاعب</div>
           <div id="abuseList" class="card-list"></div>
@@ -996,6 +1099,15 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
         </div>
         <div class="sec">
           <div class="sec-title"><i class="fa-solid fa-bullhorn"></i> إرسال إشعار جماعي</div>
+          <div class="ai-box" id="aiNBox" style="margin-bottom:12px">
+            <div class="ai-head"><i class="fa-solid fa-wand-magic-sparkles"></i> مساعد الكتابة</div>
+            <div class="form-row" style="align-items:flex-end">
+              <div style="flex:3"><input type="text" id="aiNBrief" class="adm-inp" maxlength="1500" style="margin:0" placeholder="صف الإشعار: مثال: عرض اليوم على بطاقات 20€" aria-label="وصف الإشعار"></div>
+              <div style="flex:1"><select id="aiNLang" class="adm-sel" style="margin:0" aria-label="لغة الكتابة"><option value="ar">العربية</option><option value="en">English</option></select></div>
+              <button class="btn btn-c" id="aiNBtn" onclick="aiDraft('notice')"><i class="fa-solid fa-wand-magic-sparkles"></i> اقترح</button>
+            </div>
+            <div id="aiNMsg" class="ai-msg" role="status"></div>
+          </div>
           <label class="form-label">عنوان الإشعار</label>
           <input type="text" id="bcTitle" class="adm-inp" placeholder="عرض خاص">
           <label class="form-label">نص الإشعار</label>
@@ -1058,6 +1170,15 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
             <span class="toggle-lbl">منبّه صوتي داخل اللوحة عندما تكون مفتوحة (يتكرر حتى تضغط «إسكات»)</span>
           </div>
           <button onclick="alarmTry()" class="btn btn-o btn-sm"><i class="fa-solid fa-volume-high"></i> جرّب الصوت</button>
+        </div>
+        <div class="sec" id="diagCard">
+          <div class="sec-title"><i class="fa-solid fa-stethoscope"></i> فحص النظام (لماذا لا يصل الإيميل / الإشعار؟)</div>
+          <p class="push-note" style="margin-top:0">يسأل الخدمات الحقيقية الآن (Brevo، Firebase، تيليجرام، الإشعارات) ويخبرك بسبب أي عطل وبما تفعله لإصلاحه. لا يُعرض أي مفتاح سري.</p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+            <button id="diagRun" onclick="diagRun()" class="btn btn-c"><i class="fa-solid fa-stethoscope"></i> افحص الآن</button>
+            <button id="diagMail" onclick="diagMail()" class="btn btn-o"><i class="fa-solid fa-envelope-circle-check"></i> أرسل إيميل تجريبي إلى بريدي</button>
+          </div>
+          <div id="diagBody"></div>
         </div>
         <div class="sec">
           <div class="sec-title"><i class="fa-solid fa-sliders"></i> إعدادات الموقع</div>
@@ -1185,5 +1306,6 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 <script src="econ.js" defer></script>
 <script src="admin.js" defer></script>
 <script src="admin-eco.js" defer></script>
+<script src="admin-fraud.js" defer></script>
 </body>
 </html>
