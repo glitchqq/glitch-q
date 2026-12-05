@@ -634,9 +634,11 @@ async function handleOrderCreate(request, env, cors, ctx) {
   const extra = fr ? fr.writes : [];                 // fraud index / receipt entry / event: they ride with the order but may never make it fail
   const copyW = receiptBytes ? fsWrite(env, `order_receipts/${oid}`, { fields: { orderId: oid, userId: uid, mime: receiptType, size: receiptBytes.length, data: receiptBytes }, transforms: { serverTime: ['ts'] } }) : null;
   // order + receipt copy + fraud entries in one atomic commit; the same receipt arriving at the same moment on another request makes THIS commit fail ("already exists") → refused
+  const raced = c => !c.ok && !!fr && fr.receiptRace && (c.code === 'ALREADY_EXISTS' || c.code === 'FAILED_PRECONDITION');
+  const receiptTaken = async () => { await releaseCoupon(env, couponUsed); return json({ error: 'This payment receipt was already used for another order', code: 'receipt_used' }, 409, cors); };
   created = await fsCommit(env, [orderWrite(copyW ? { ...doc, hasReceipt: true } : doc), ...(copyW ? [copyW] : []), ...extra]);
-  if (!created.ok && fr && fr.receiptRace && created.code === 'ALREADY_EXISTS') { await releaseCoupon(env, couponUsed); return json({ error: 'This payment receipt was already used for another order', code: 'receipt_used' }, 409, cors); }
-  if (!created.ok && copyW) created = await fsCommit(env, [orderWrite(doc), ...extra]);          // the receipt copy is what the database refused (too big)
+  if (raced(created)) return receiptTaken();
+  if (!created.ok && copyW) { created = await fsCommit(env, [orderWrite(doc), ...extra]); if (raced(created)) return receiptTaken(); }   // the receipt copy is what the database refused (too big)
   if (!created.ok && extra.length) created = await fsCommit(env, [orderWrite(copyW ? { ...doc, hasReceipt: true } : doc), ...(copyW ? [copyW] : [])]);   // fraud bookkeeping must never cost an order
   if (!created.ok) created = await fsCommit(env, [orderWrite(doc)]);
   if (!created.ok) { await releaseCoupon(env, couponUsed); return json({ error: 'Could not create the order' }, 503, cors); }
@@ -780,12 +782,13 @@ async function fraudCheck(env, request, cfg, o) {
 
   // 1. the same receipt again → refused (unless it is this account re-sending a receipt whose order the owner rejected)
   if (rcptHits.length) {
-    let reuse = true;
-    const h = rcptHits[0];
-    if (h.data.uid === subject && /^[A-Za-z0-9]{10,40}$/.test(String(h.data.orderId || ''))) {
-      try { const old = await fsGet(env, `orders/${h.data.orderId}`); if (!old.exists || old.data.status === 'rejected') reuse = false; } catch { /* keep refusing */ }
-    }
-    if (reuse) return refuse(409, 'receipt_used', 'This payment receipt was already used for another order', event('receipt_reuse', 'block', 100, ['receipt:' + (h.data.uid === subject ? 'same_account' : 'other_account')], { oid: String(h.data.orderId || '').slice(0, 40) }));
+    // EVERY entry that matches must be this account's own and point to an order that is gone or rejected — one live entry anywhere keeps the receipt used
+    const free = await Promise.all(rcptHits.map(async h => {
+      if (h.data.uid !== subject || !/^[A-Za-z0-9]{10,40}$/.test(String(h.data.orderId || ''))) return false;
+      try { const old = await fsGet(env, `orders/${h.data.orderId}`); return !old.exists || old.data.status === 'rejected'; } catch { return false; }   // unsure → keep refusing
+    }));
+    const h = rcptHits.find((x, i) => !free[i]);
+    if (h) return refuse(409, 'receipt_used', 'This payment receipt was already used for another order', event('receipt_reuse', 'block', 100, ['receipt:' + (h.data.uid === subject ? 'same_account' : 'other_account')], { oid: String(h.data.orderId || '').slice(0, 40) }));
   }
   // 2. velocity (hard limits)
   if (real) {
@@ -832,8 +835,8 @@ async function fraudCheck(env, request, cfg, o) {
     if (!uids.includes(subject) && uids.length < 15) writes.push(fsWrite(env, fraudPath(k, ids[k]), { fields: { kind: k, last: now }, transforms: { arrayUnion: { uids: [subject] } } }));
   }
   if (sha) {
-    const reuseOk = rcptHits.length > 0;                          // only reachable when the old order was rejected: the entry moves to the new order
-    writes.push(fsWrite(env, `fraud_receipts/${sha}`, { fields: { keys: rkeys, orderId: o.oid, uid: subject, day }, transforms: { serverTime: ['ts'] }, ...(reuseOk ? {} : { precondition: { exists: false } }) }));
+    const same = rcptHits.find(h => h.id === sha);               // only reachable when the old order was rejected: the entry moves to the new order — and two resends at the same moment must not both win
+    writes.push(fsWrite(env, `fraud_receipts/${sha}`, { fields: { keys: rkeys, orderId: o.oid, uid: subject, day }, transforms: { serverTime: ['ts'] }, precondition: same && same.updateTime ? { updateTime: same.updateTime } : { exists: false } }));
   }
   const fk = ['d', 'p', 'e', 's', 'f'].filter(k => ids[k]).map(k => k + '_' + ids[k]);
   if (real) {                                         // per-account flags live in an owner-only collection (the customer can read his own users/ document)
@@ -843,7 +846,7 @@ async function fraudCheck(env, request, cfg, o) {
   let ev = null;
   if (risk.level === 'high') ev = event('order_hold', 'high', risk.score, risk.why, { oid: o.oid });
   if (ev) writes.push(fsWrite(env, `fraud_events/${randomId(20)}`, { fields: { ...ev, status: 'open' }, transforms: { serverTime: ['ts'] }, precondition: { exists: false } }));
-  return { risk, writes, rcptSha: sha, linked: linkedAll.size, event: null, receiptRace: !!sha && !rcptHits.length };
+  return { risk, writes, rcptSha: sha, linked: linkedAll.size, event: null, receiptRace: !!sha };
 }
 const FRAUD_WHY_EN = { dev: 'same device as other account(s)', banned_link: 'linked to a banned account', phone: 'same phone as other account(s)', mail: 'same inbox as other account(s)', name: 'same sender name on several accounts', fp: 'device fingerprint shared', ip: 'same network as several accounts', ref_link: 'referrer and referred account are linked', coupon_link: 'coupon already used by a linked account', new_1h: 'account created less than an hour ago', new_big: 'new account, large order', first_coupon: 'first order with a coupon', pending: 'several open orders', fast: 'many orders today' };
 const fraudWhyLine = why => (why || []).map(w => { const [c, n] = String(w).split(':'); return (FRAUD_WHY_EN[c] || c) + (n ? ' (' + n + ')' : ''); }).join('; ');
@@ -2241,13 +2244,24 @@ async function account(request, env, cors, { maxBody = 2048 } = {}) {
 
 // A device that already served its quota of accounts today (settings/fraud.freeClaimsPerDevice, default 4) gets no more free daily points.
 // Fail-open: no device id known, the engine switched off, or a database hiccup → the claim goes through.
-async function freeClaimOver(env, uid, kind) {
+async function freeClaimOver(env, uid, kind, request) {
   try {
     const fu = await fsGet(env, `fraud_users/${uid}`), dh = fu.exists ? String(fu.data.devHash || '') : '';
-    if (!dh) return false;
     const cfg = await loadFraudCfg(env);
-    return cfg.enabled ? await dHit(env, `frc_${kind}_${dh}_${dzDay()}`, cfg.freeClaimsPerDevice, 90000) : false;
+    if (!cfg.enabled) return false;
+    if (dh) return await dHit(env, `frc_${kind}_${dh}_${dzDay()}`, cfg.freeClaimsPerDevice, 90000);
+    // no device on record (a script that never reports one): the network is the fallback — a roomier limit, because many honest phones share one mobile address
+    const ip = request ? clientIp(request) : 'unknown';
+    return ip !== 'unknown' ? await dHit(env, `frc_${kind}_i${await fHash(env, 'i', ip)}_${dzDay()}`, cfg.freeClaimsPerDevice * 5, 90000) : false;
   } catch { return false; }
+}
+// Only a claim that would really pay counts against the device's daily allowance: tapping check-in again, or the wheel still cooling down, must not eat a brother's turn.
+async function claimDue(env, uid, kind) {
+  try {
+    const u = await fsGet(env, `users/${uid}`);
+    if (!u.exists) return false;
+    return kind === 's' ? normDay(u.data.lastLogin) !== dzDay() : (Date.now() - (Number(u.data.lastSpinAt) || 0)) >= 86400000;
+  } catch { return true; }
 }
 // lastLogin is stored as YYYY-MM-DD (Algeria). Older accounts hold the browser's toDateString() form, so read both.
 function normDay(v) {
@@ -2261,7 +2275,7 @@ async function handleStreak(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
   const [paused, e] = await Promise.all([pointsPaused(env), loadEcon(env)]);
   if (paused) return json({ ok: false, reason: 'paused' }, 200, cors);
-  if (await freeClaimOver(env, g.uid, 's')) return json({ ok: false, reason: 'device_limit' }, 200, cors);
+  if (await claimDue(env, g.uid, 's') && await freeClaimOver(env, g.uid, 's', request)) return json({ ok: false, reason: 'device_limit' }, 200, cors);
   const today = dzDay(), yesterday = dzDay(-1);
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {
     if (!cur.exists) return { abort: 'nouser' };
@@ -2281,7 +2295,7 @@ async function handleSpin(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
   const [paused, e] = await Promise.all([pointsPaused(env), loadEcon(env)]);
   if (paused) return json({ ok: false, reason: 'paused' }, 200, cors);
-  if (await freeClaimOver(env, g.uid, 'w')) return json({ ok: false, reason: 'device_limit' }, 200, cors);
+  if (await claimDue(env, g.uid, 'w') && await freeClaimOver(env, g.uid, 'w', request)) return json({ ok: false, reason: 'device_limit' }, 200, cors);
   const now = Date.now();
   const idx = randomInt(SPIN_SLOTS), prize = { pts: e.wheelPts };             // fixed prize; the slice is only where the animation stops
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {

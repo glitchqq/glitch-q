@@ -1804,6 +1804,22 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   mkUser('fr2'); [s, j2] = await order(bm, { token: await T('fr2'), photo: pic2 });
   ck('fraud: …but another account still cannot use it', s === 409, s);
 
+  /* — a rejected receipt re-sent in a different encoding leaves TWO entries: the live one must still stop the third send — */
+  seed(); mkUser('sh1'); const RHS = 'd'.repeat(64);
+  [s, j] = await order({ ...bm, rh: RHS }, { token: await T('sh1'), photo: png(2600) });
+  put('orders/' + j.orderId, { ...get('orders/' + j.orderId), status: 'rejected' });
+  [s, j2] = await order({ ...bm, rh: RHS }, { token: await T('sh1'), photo: png(2700) });
+  ck('fraud: the rejected order\'s receipt, re-encoded, is accepted once from the same account', s === 200, s);
+  [s, j2] = await order({ ...bm, rh: RHS }, { token: await T('sh1'), photo: png(2800) });
+  ck('fraud: …and a THIRD send is refused although an old rejected entry still matches too (every entry must be free, not just the first)', s === 409 && j2.code === 'receipt_used', JSON.stringify([s, j2]));
+
+  /* — two re-sends of a rejected receipt at the same moment: only one order may take it — */
+  seed(); mkUser('sh2'); const pic3 = png(2900);
+  [s, j] = await order(bm, { token: await T('sh2'), photo: pic3 });
+  put('orders/' + j.orderId, { ...get('orders/' + j.orderId), status: 'rejected' });
+  const two = await Promise.all([order(bm, { token: await T('sh2'), photo: pic3 }), order(bm, { token: await T('sh2'), photo: pic3 })]);
+  ck('fraud: two simultaneous re-sends of a rejected receipt → exactly ONE order is created, the other gets receipt_used', two.filter(r => r[0] === 200).length === 1 && two.filter(r => r[0] === 409 && r[1].code === 'receipt_used').length === 1, JSON.stringify(two.map(r => [r[0], r[1].code])));
+
   /* — the ORIGINAL file hash sent by the browser (the picture was re-encoded, the file was the same) — */
   seed(); ['oa', 'ob'].forEach(u => mkUser(u));
   [s] = await order({ ...bm, rh: RHA }, { token: await T('oa'), photo: png(2000) });
@@ -1938,6 +1954,18 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   ck('free claims: an account with no known device is never blocked', (await call('/account/streak', { idToken: await tok('fcx') }))[1].ok === true);
   put('settings/fraud', { enabled: false }); put('users/fcy', { email: 'fcy@gmail.com', points: 0, streak: 0, lastLogin: '2020-01-01', created: OLD }); put('fraud_users/fcy', { devHash: DH });
   ck('free claims: with the engine switched off nothing is limited', (await call('/account/streak', { idToken: await tok('fcy') }))[1].ok === true);
+
+  /* — only a claim that really pays counts against the device — */
+  put('settings/fraud', { enabled: true }); const DH2 = 'a1'.repeat(12);
+  for (const u of ['ca', 'cb']) { put('users/' + u, { email: u + '@gmail.com', points: 0, streak: 0, lastLogin: '2020-01-01', created: OLD }); put('fraud_users/' + u, { devHash: DH2 }); }
+  const taps = []; for (let i = 0; i < 6; i++) taps.push((await call('/account/streak', { idToken: await tok('ca') }))[1]);
+  ck('free claims: brother A tapping check-in six times is paid once and told "done" afterwards (never "device_limit")', taps[0].ok === true && taps.slice(1).every(r => r.reason === 'done'), JSON.stringify(taps.map(r => r.ok || r.reason)));
+  ck('free claims: …so brother B on the same device still gets his points', (await call('/account/streak', { idToken: await tok('cb') }))[1].ok === true);
+
+  /* — a script that never reports a device is limited per network instead (roomier: 5× the device quota) — */
+  const NIP = '77.88.99.1', ips = [];
+  for (let i = 1; i <= 21; i++) { put('users/ni' + i, { email: 'ni' + i + '@gmail.com', points: 0, streak: 0, lastLogin: '2020-01-01', created: OLD }); ips.push((await call('/account/streak', { idToken: await tok('ni' + i) }, { ip: NIP }))[1]); }
+  ck('free claims: with NO device on record the first 20 accounts of one network are paid, the 21st is refused', ips.slice(0, 20).every(r => r.ok) && ips[20].reason === 'device_limit' && get('users/ni21').points === 0, JSON.stringify(ips.map(r => r.ok || r.reason)));
 
   /* — referral by e-mail alias — */
   seed(); put('users/ref1', { email: 'john.doe@gmail.com', uid_short: 'ref1ref1ref1', created: OLD, points: 0 }); put('users/ref2', { email: 'johndoe+x@gmail.com', created: OLD, points: 0 });
