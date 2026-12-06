@@ -152,7 +152,7 @@ window.__gqS=Promise.all(['categories','products','discount','maintenance','regi
     <div id="verifyPane" class="hidden">
       <div class="mico"><i class="fa-solid fa-envelope-circle-check"></i></div>
       <h2 class="mtitle" id="verifyTitle">تحقق من إيميلك</h2>
-      <p class="msub" id="verifySub">أرسلنا لك رابط التفعيل. افتح بريدك واضغط الرابط.</p>
+      <p class="msub" id="verifySub">أرسلنا لك رابط التفعيل. افتح بريدك واضغط الرابط. لم يصلك؟ تفقّد مجلد الرسائل غير المرغوبة (Spam).</p>
       <button onclick="resendVerif()" class="btn-p w100" id="resendBtn">إعادة الإرسال</button>
       <button onclick="showPane('loginPane')" class="btn-o w100 mt8" id="backLoginBtn">تسجيل الدخول</button>
     </div>
@@ -248,6 +248,7 @@ window.__gqS=Promise.all(['categories','products','discount','maintenance','regi
       <li class="active"><i></i><div><b id="od2t">قيد التجهيز</b><small id="od2s"></small></div></li>
       <li><i></i><div><b id="od3t">تسليم الكود</b><small id="od3s"></small></div></li>
     </ol>
+    <p class="reset-tip hidden" id="odMail"></p>
     <button type="button" class="btn-p w100" onclick="trackFromDone()"><i class="fa-solid fa-box"></i> <span id="odTrack">تتبّع طلبك</span></button>
     <button type="button" class="btn-o w100 mt8" onclick="closeM('orderDoneModal')" id="odClose">متابعة التسوق</button>
     <button type="button" class="lbtn od-rate" onclick="rateFromDone()" id="odRate">قيّم تجربتك</button>

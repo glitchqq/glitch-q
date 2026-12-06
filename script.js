@@ -127,7 +127,7 @@ const T={
     reg_conf:'تأكيد كلمة المرور',reg_btn:'إنشاء الحساب',
     reg_have_acc:'لديك حساب؟',reg_login:'سجل دخولك',
     verify_title:'تحقق من إيميلك',
-    verify_sub:'أرسلنا لك رابط التفعيل. افتح بريدك واضغط الرابط.',
+    verify_sub:'أرسلنا لك رابط التفعيل. افتح بريدك واضغط الرابط. لم يصلك؟ تفقّد مجلد الرسائل غير المرغوبة (Spam).',
     verify_resend:'إعادة الإرسال',verify_login:'تسجيل الدخول',
     region_title:'اختر ريجنك',region_sub:'حدد ريجن PlayStation لعرض الأسعار الصحيحة',
     rw_title:'النقاط والمكافآت',rw_pts_hint:'كل طلب يُسلَّم يمنحك نقاطاً · والنقاط المجانية تُفتح بمشترياتك',
@@ -268,7 +268,7 @@ const T={
     reg_conf:'Confirm Password',reg_btn:'Create Account',
     reg_have_acc:'Already have an account?',reg_login:'Sign In',
     verify_title:'Verify Your Email',
-    verify_sub:'We sent you a verification link. Open your email and click it.',
+    verify_sub:"We sent you a verification link. Open your email and click it. Didn't get it? Check your Spam folder.",
     verify_resend:'Resend Email',verify_login:'Sign In',
     region_title:'Choose Your Region',region_sub:'Select your PlayStation region',
     rw_title:'Points & Rewards',rw_pts_hint:'Every delivered order earns points · free points unlock with your purchases',
@@ -1228,6 +1228,7 @@ window.submitOrder=async()=>{
   const hand=S.pay==='hand';
   const data={items,coupon:S.cpn?.code||'',pay:S.pay,recv:hand?'phone':S.recv};
   let files={};
+  S._mailOrder=!hand&&S.recv==='email';
   if(!hand&&S.recv==='email'){if(!isValidEmail(rE)){toast(t('t_email_invalid'),'terr');return;}data.email=rE;}
   if(S.pay==='baridimob'){
     const name=san(($('senderN')?.value||'').trim()).slice(0,100);
@@ -1275,6 +1276,7 @@ function showOrderDone(oid,total,prodName){
   setText('od1t',en?'Order received':'تم استلام الطلب');setText('od1s',en?'We have your order and payment details':'وصلنا طلبك وبيانات الدفع');
   setText('od2t',en?'Being prepared':'قيد التجهيز');setText('od2s',en?'We are reviewing the payment and preparing your code':'نراجع الدفع ونجهّز الكود الخاص بك');
   setText('od3t',en?'Code delivered':'تسليم الكود');setText('od3s',en?'Usually within 5-60 minutes via your chosen method':'غالباً خلال 5-60 دقيقة عبر وسيلة الاستلام التي اخترتها');
+  const om=$('odMail');if(om){om.textContent=en?"Your code will be sent to your email. Didn't get it? Check your Spam folder.":'سيصلك الكود على إيميلك. لم يصلك؟ تفقّد مجلد الرسائل غير المرغوبة (Spam).';om.classList.toggle('hidden',!S._mailOrder);}
   setText('odCopy',en?'Copy':'نسخ');setText('odTrack',en?'Track your order':'تتبّع طلبك');
   setText('odRate',en?'Rate your experience':'قيّم تجربتك');setText('odClose',en?'Continue shopping':'متابعة التسوق');
   openM('orderDoneModal');
