@@ -1557,6 +1557,9 @@ window.openReset=()=>{
 async function sendResetLink(email){
   const r=await fetch(WORKER+'/reset-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
   if(!r.ok)throw new Error('worker');
+  /* the server could not make or send the branded mail (same answer for every address, so nothing is revealed): Firebase sends its own plainer mail instead */
+  let j={};try{j=await r.json();}catch(e){}
+  if(j&&j.fallback===true){try{await auth.sendPasswordResetEmail(email);}catch(e){}}
 }
 function startResendCooldown(sec){
   const b=$('resetResend'),x=RESET_TX[S.lang==='en'?'en':'ar'];if(!b)return;

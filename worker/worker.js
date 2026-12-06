@@ -1480,6 +1480,21 @@ async function handleAdminDiag(request, env, cors) {
     const r = await sendBrevo(env, { kind: 'test', to, subject: 'تجربة الإيميل | Glitch Q', html: buildResetEmail(MAIL_SITE + 'reset.html?mode=test'), text: buildResetText(MAIL_SITE + 'reset.html?mode=test') });
     return json({ ok: r.ok, status: r.status || 0, detail: r.detail || '', to: maskEmail(to) }, 200, cors);
   }
+  if (act === 'resettest') {
+    // the REAL password-reset chain for the owner's own address — Google token → Firebase link → branded mail — reporting the step that fails
+    if (hit('adiag-reset', 5, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+    const to = String(a.claims.email).toLowerCase();
+    const steps = { token: false, firebase: null, brevo: null };
+    const t = await getAdminToken(env).catch(() => null);
+    steps.token = !!t;
+    if (!t) return json({ ok: false, failedAt: 'token', steps, to: maskEmail(to) }, 200, cors);
+    const made = await resetLinkFor(env, t, to);
+    steps.firebase = { ok: made.ok, status: made.status || 0, why: made.ok ? '' : made.why };
+    if (!made.ok) return json({ ok: false, failedAt: 'firebase', steps, to: maskEmail(to) }, 200, cors);
+    const r = await sendBrevo(env, { kind: 'reset', to, subject: 'إعادة تعيين كلمة المرور | Glitch Q', html: buildResetEmail(made.link), text: buildResetText(made.link) });
+    steps.brevo = { ok: r.ok, status: r.status || 0, why: r.ok ? '' : String(r.detail || r.why || '').slice(0, 140) };
+    return json({ ok: r.ok, failedAt: r.ok ? '' : 'brevo', steps, to: maskEmail(to) }, 200, cors);
+  }
   if (act !== 'run') return json({ error: 'Unknown action' }, 400, cors);
 
   const out = { v: WORKER_V, at: Date.now(), secrets: { brevo: !!env.BREVO_API_KEY, firebase: !!env.FIREBASE_SERVICE_ACCOUNT, telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) }, ai: { provider: aiProvider(env) || 'none' } };
@@ -2993,63 +3008,90 @@ async function handleResetPassword(request, env, cors) {
   }
   resetStore.set(resetKey, now);
   // durable per-address limit (the in-memory one above resets whenever the Worker instance changes)
-  if (await dHit(env, 'reset_' + (await sha256Hex(email)).slice(0, 40), RESET_PER_EMAIL.max, RESET_PER_EMAIL.windowSec)) return json({ ok: true }, 200, cors);
-
-  // Generate Firebase password reset link via Admin API
-  let resetLink;
-  try {
-    const adminToken = await getAdminToken(env);
-    if (!adminToken) { await mailLog(env, 'reset', false, 0, 'no Google access token (FIREBASE_SERVICE_ACCOUNT?)', maskEmail(email)); return json({ ok: true }, 200, cors); }
-
-    const fbRes = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/projects/glitch-q/accounts:sendOobCode`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${adminToken}`,
-          'X-Firebase-Client': 'fire-admin-node/12.0.0',
-          'X-Goog-User-Project': 'glitch-q',
-        },
-        body: JSON.stringify({
-          requestType: 'PASSWORD_RESET',
-          email,
-          returnOobLink: true,
-        }),
-      }
-    );
-    const fbData = await fbRes.json();
-    console.log('OOB_RESPONSE status=' + fbRes.status + ' keys=' + Object.keys(fbData).join(',') + ' hasLink=' + !!fbData.oobLink);
-    if (!fbRes.ok || !fbData.oobLink) {
-      console.error('OOB_ERROR status=' + fbRes.status + ' body=' + JSON.stringify(fbData));
-      const fe = String((fbData && fbData.error && (fbData.error.message || fbData.error.status)) || fbRes.status).slice(0, 100);
-      // an address that has no account is normal and must stay invisible to the caller; anything else is a setup problem the owner has to see
-      await mailLog(env, 'reset', false, fbRes.status, /EMAIL_NOT_FOUND|USER_NOT_FOUND/.test(fe) ? 'no account for this address' : 'firebase: ' + fe, maskEmail(email));
-      return json({ ok: true }, 200, cors);
-    }
-
-    // Extract oobCode and point to our reset page on Firebase Hosting
-    const fbUrl = new URL(fbData.oobLink);
-    const oobCode = fbUrl.searchParams.get('oobCode');
-    if (!oobCode) return json({ ok: true }, 200, cors);
-
-    resetLink = `${MAIL_SITE}reset.html?mode=resetPassword&oobCode=${encodeURIComponent(oobCode)}`;
-  } catch (e) {
-    console.error('Firebase reset error:', e.message);
+  const durKey = 'reset_' + (await sha256Hex(email)).slice(0, 40);
+  // a failure on OUR side (no Google token, Firebase error, mail provider down) must not use up the customer's allowance: the attempt is given back
+  const giveBack = async () => { resetStore.delete(resetKey); await dRefund(env, durKey); };
+  if (await dHit(env, durKey, RESET_PER_EMAIL.max, RESET_PER_EMAIL.windowSec)) {
+    await mailLog(env, 'reset', false, 429, 'limit: this address already asked ' + RESET_PER_EMAIL.max + ' times this hour', maskEmail(email));   // visible to the owner, invisible to the caller
     return json({ ok: true }, 200, cors);
   }
 
-  // Only a real account reaches this point (an unknown address stopped above). A daily cap on reset mails protects the shared mail quota.
-  if (await dHit(env, 'resetmail_' + dzDay(), RESET_MAILS_PER_DAY, 90000)) { console.error('RESET_DAILY_CAP_REACHED'); return json({ ok: true }, 200, cors); }
+  // Generate Firebase password reset link via Admin API
+  let adminToken = null, made;
+  try {
+    adminToken = await getAdminToken(env);
+    if (!adminToken) {
+      await mailLog(env, 'reset', false, 0, 'no Google access token (FIREBASE_SERVICE_ACCOUNT?)', maskEmail(email));
+      await giveBack();
+      return json({ ok: true, fallback: true }, 200, cors);      // the browser asks Firebase to send its own mail (same answer for every address: nothing is revealed)
+    }
+    made = await resetLinkFor(env, adminToken, email);
+  } catch (e) {
+    console.error('Firebase reset error:', e.message);
+    await mailLog(env, 'reset', false, 0, 'error: ' + String(e.message).slice(0, 80), maskEmail(email));
+    await giveBack();
+    return json({ ok: true, fallback: true }, 200, cors);
+  }
+  if (!made.ok) {
+    // an address that has no account is normal and must stay invisible to the caller; anything else is a setup problem the owner has to see
+    const unknown = /EMAIL_NOT_FOUND|USER_NOT_FOUND/.test(made.why);
+    await mailLog(env, 'reset', false, made.status || 0, unknown ? 'no account for this address' : 'firebase: ' + made.why, maskEmail(email));
+    if (unknown) return json({ ok: true }, 200, cors);
+    await giveBack();
+    return json({ ok: true, fallback: true }, 200, cors);
+  }
 
-  // Build branded email (HTML + plain-text alternative)
-  const emailHtml = buildResetEmail(resetLink);
-  const emailText = buildResetText(resetLink);
+  // Only a real account reaches this point (an unknown address stopped above). A daily cap on reset mails protects the shared mail quota.
+  if (await dHit(env, 'resetmail_' + dzDay(), RESET_MAILS_PER_DAY, 90000)) { console.error('RESET_DAILY_CAP_REACHED'); await mailLog(env, 'reset', false, 429, 'limit: daily reset-mail cap reached', maskEmail(email)); return json({ ok: true }, 200, cors); }
 
   // Send via Brevo — the shared sender logs the outcome (kind "reset") so a refused mail is visible to the owner
-  await sendBrevo(env, { kind: 'reset', to: email, subject: 'إعادة تعيين كلمة المرور | Glitch Q', html: emailHtml, text: emailText });
+  const sent = await sendBrevo(env, { kind: 'reset', to: email, subject: 'إعادة تعيين كلمة المرور | Glitch Q', html: buildResetEmail(made.link), text: buildResetText(made.link) });
+  if (!sent.ok) {
+    // the branded mail could not leave: let Firebase send its own plainer mail so the customer is never left without a link
+    const fb = await firebaseOwnMail(env, adminToken, email);
+    await mailLog(env, 'reset', fb, fb ? 200 : 0, fb ? 'sent by Firebase instead (the mail provider refused)' : 'Firebase fallback failed too', maskEmail(email));
+    if (!fb) await giveBack();
+  }
 
   return json({ ok: true }, 200, cors);
+}
+
+// Firebase makes the one-time link and returns it (returnOobLink: nothing is e-mailed by Firebase). Used by the real flow and by the owner's real-flow test.
+async function resetLinkFor(env, token, email) {
+  let res;
+  try {
+    res = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${pid(env)}/accounts:sendOobCode`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-Firebase-Client': 'fire-admin-node/12.0.0', 'X-Goog-User-Project': pid(env) },
+      body: JSON.stringify({ requestType: 'PASSWORD_RESET', email, returnOobLink: true }),
+    });
+  } catch (e) { return { ok: false, status: 0, why: 'network' }; }
+  const j = await res.json().catch(() => ({}));
+  const why = String((j && j.error && (j.error.message || j.error.status)) || res.status).slice(0, 100);
+  if (!res.ok || !j.oobLink) return { ok: false, status: res.status, why };
+  let code = '';
+  try { code = new URL(j.oobLink).searchParams.get('oobCode') || ''; } catch { /* below */ }
+  if (!code) return { ok: false, status: res.status, why: 'no oobCode in the link' };
+  return { ok: true, status: res.status, link: `${MAIL_SITE}reset.html?mode=resetPassword&oobCode=${encodeURIComponent(code)}` };
+}
+// Fallback when our mail provider fails: without returnOobLink Firebase sends its OWN reset mail to the address.
+async function firebaseOwnMail(env, token, email) {
+  try {
+    const r = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${pid(env)}/accounts:sendOobCode`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-Goog-User-Project': pid(env) },
+      body: JSON.stringify({ requestType: 'PASSWORD_RESET', email }),
+    });
+    return r.ok;
+  } catch { return false; }
+}
+// Give one use of a durable counter back (an attempt that failed on our side).
+async function dRefund(env, key) {
+  try {
+    await fsUpdate(env, `rate_limits/${key}`, cur => {
+      if (!cur.exists || !(Number(cur.data.n) > 0) || !(Number(cur.data.until) > Date.now())) return { abort: 'none' };
+      return { fields: { n: Number(cur.data.n) - 1, until: Number(cur.data.until) } };
+    });
+  } catch { /* best effort */ }
 }
 
 /* ═══════════════════════════════════════

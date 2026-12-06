@@ -75,7 +75,7 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (url.includes('service_accounts/v1/jwk')) return J({ keys: [jwk] }, 200, { 'cache-control': 'public, max-age=3600' });
   if (url.includes('oauth2.googleapis.com/token')) return J({ access_token: 'tok' });
-  if (url.includes('sendOobCode')) { const rt = JSON.parse(init.body).requestType; if (fs.failOob) return J({ error: { message: 'no' } }, 400); return J({ oobLink: 'https://glitch-q.firebaseapp.com/__/auth/action?mode=' + (rt === 'VERIFY_EMAIL' ? 'verifyEmail' : 'resetPassword') + '&oobCode=abc' }); }
+  if (url.includes('sendOobCode')) { const rb = JSON.parse(init.body); const rt = rb.requestType; if (!rb.returnOobLink && !fs.failOobOwn) fs.oobOwn = (fs.oobOwn || 0) + 1; if (!rb.returnOobLink && fs.failOobOwn) return J({ error: { message: 'no' } }, 400); if (fs.oobNotFound) return J({ error: { message: 'EMAIL_NOT_FOUND' } }, 400); if (fs.failOob) return J({ error: { message: 'no' } }, 400); return J({ oobLink: 'https://glitch-q.firebaseapp.com/__/auth/action?mode=' + (rt === 'VERIFY_EMAIL' ? 'verifyEmail' : 'resetPassword') + '&oobCode=abc' }); }
   if (url.includes('accounts:batchGet')) {
     if (fs.failAuthList) return J({ error: { message: fs.failAuthList } }, 403);
     const q = new URL(url).searchParams, max = Math.min(Number(q.get('maxResults')) || 100, fs.authPage || 1000), from = Number(q.get('nextPageToken')) || 0, all = fs.authUsers || [];
@@ -872,10 +872,13 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
 {
   seed(); fs.brevo = [];
   const log = () => (get('mail_log/recent') || { items: [] }).items;
+  fs.oobOwn = 0;
   fs.failBrevo = true; fs.failBrevoStatus = 401; fs.failBrevoMsg = 'Key not found';
   await call('/reset-password', { email: 'x1@x.com' });
   fs.failBrevo = false; fs.failBrevoStatus = 0; fs.failBrevoMsg = '';
-  ck('reset: a Brevo refusal is written to the mail log (with Brevo\'s own reason and a masked address)', log().length >= 1 && log()[0].k === 'reset' && log()[0].ok === false && log()[0].s === 401 && /Key not found/.test(log()[0].e) && !/x1@x\.com/.test(JSON.stringify(log()[0])), JSON.stringify(log()[0]));
+  const refusal = log().find(x => x.k === 'reset' && x.ok === false);
+  ck('reset: a Brevo refusal is written to the mail log (with Brevo\'s own reason and a masked address)', !!refusal && refusal.s === 401 && /Key not found/.test(refusal.e) && !/x1@x\.com/.test(JSON.stringify(log())), JSON.stringify(log()));
+  ck('reset: …and the customer still gets a link — Firebase sends its own mail when the branded one is refused (logged as such)', log()[0] && log()[0].ok === true && /Firebase instead/.test(log()[0].e) && fs.oobOwn === 1, JSON.stringify([log()[0], fs.oobOwn]));
   seed(); fs.brevo = [];
   await call('/reset-password', { email: 'x2@x.com' });
   ck('reset: a delivered mail is logged as ok', log().length >= 1 && log()[0].k === 'reset' && log()[0].ok === true, JSON.stringify(log()));
@@ -890,6 +893,29 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   ck('system check: the test mail goes to the OWNER only and its result is returned', st === 200 && jj.ok === true && fs.brevo.length === 1 && fs.brevo[0].to[0].email === 'kadirom7k777@gmail.com' && jj.to.includes('***'), JSON.stringify(jj));
   fs.failBrevo = true; fs.failBrevoStatus = 400; fs.failBrevoMsg = 'Sender not valid'; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'mailtest' }); fs.failBrevo = false; fs.failBrevoStatus = 0;
   ck('system check: a refused test mail returns Brevo\'s reason so the owner can fix it', st === 200 && jj.ok === false && /Sender not valid/.test(jj.detail), JSON.stringify(jj));
+
+  /* — password reset robustness: our own failures never use up the allowance, the customer always gets some link, the owner can run the real chain — */
+  seed(); fs.brevo = []; fs.failOob = true; const fb5 = [];
+  for (let i = 0; i < 5; i++) fb5.push((await call('/reset-password', { email: 'burn@x.com' }, { ip: '30.0.0.' + (i + 1) }))[1]);
+  fs.failOob = false;
+  ck('reset: when Firebase fails on our side the browser is told to fall back, with the same answer for any address', fb5.every(v => v.ok === true && v.fallback === true), JSON.stringify(fb5));
+  await call('/reset-password', { email: 'burn@x.com' }, { ip: '30.0.0.9' });
+  ck('reset: …and those failed attempts did NOT use up the 3-per-hour allowance (the next real try is mailed)', fs.brevo.length === 1, fs.brevo.length);
+  fs.oobNotFound = true; fs.brevo = []; let ghost; [, ghost] = await call('/reset-password', { email: 'ghost@x.com' }, { ip: '30.0.1.1' }); fs.oobNotFound = false;
+  ck('reset: an address with no account gets the plain neutral answer (no "fallback" hint, no mail) — nothing is revealed', ghost.ok === true && ghost.fallback === undefined && fs.brevo.length === 0, JSON.stringify(ghost));
+  seed(); fs.brevo = []; fs.oobOwn = 0; await call('/reset-password', { email: 'q1@x.com' }, { ip: '30.0.2.1' }); await call('/reset-password', { email: 'q2@x.com' }, { ip: '30.0.2.2' });
+  fs.rateLog = (get('mail_log/recent') || { items: [] }).items;
+  ck('reset: a normal request still sends exactly one branded mail and no Firebase fallback mail', fs.brevo.length === 2 && fs.oobOwn === 0, JSON.stringify([fs.brevo.length, fs.oobOwn]));
+  for (let i = 0; i < 4; i++) { await call('/reset-password', { email: 'cap@x.com' }, { ip: '30.0.3.' + (i + 1) }); _bump(); }   // _bump: past the 2-minute in-memory spacing, so only the durable hourly cap decides
+  ck('reset: the hourly cap per address still holds for real requests (3 mails from 4 tries) and the drop is written to the mail log', fs.brevo.length === 5 && (get('mail_log/recent').items || []).some(x => x.k === 'reset' && /limit/.test(x.e)), fs.brevo.length);
+
+  fs.brevo = []; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'resettest' });
+  ck('system check: the real-reset test mails the OWNER with a real link and reports every step', st === 200 && jj.ok === true && jj.steps.token === true && jj.steps.firebase.ok === true && jj.steps.brevo.ok === true && fs.brevo.length === 1 && fs.brevo[0].to[0].email === 'kadirom7k777@gmail.com' && /oobCode=/.test(fs.brevo[0].htmlContent), JSON.stringify(jj));
+  fs.failOob = true; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'resettest' }); fs.failOob = false;
+  ck('system check: the real-reset test names the failing step (Firebase)', st === 200 && jj.ok === false && jj.failedAt === 'firebase' && jj.steps.firebase.ok === false, JSON.stringify(jj));
+  fs.failBrevo = true; fs.failBrevoStatus = 403; fs.failBrevoMsg = 'unrecognised IP'; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'resettest' }); fs.failBrevo = false; fs.failBrevoStatus = 0; fs.failBrevoMsg = '';
+  ck('system check: …and the failing step (mail provider) with its reason', st === 200 && jj.ok === false && jj.failedAt === 'brevo' && /unrecognised IP/.test(jj.steps.brevo.why), JSON.stringify(jj));
+  [st] = await call('/admin/diag', { idToken: await mk({ sub: 'u1', email: 'u1@gmail.com' }), action: 'resettest' }); ck('system check: the real-reset test is owner-only', st === 403, st);
   [st] = await call('/admin/diag', { idToken: await adm(), action: 'nope' }); ck('system check: unknown action → 400', st === 400);
 }
 

@@ -662,6 +662,24 @@ async function diagMail(){
   diagRun();
 }
 
+/* the REAL «forgot password» chain (Google permission → Firebase link → branded mail) sent to the owner's own address; says which step fails */
+async function diagReset(){
+  const b=document.getElementById('diagReset');if(b)b.disabled=true;
+  const r=await adminWk('/admin/diag',{action:'resettest'});if(b)b.disabled=false;
+  const d=r.data||{};
+  if(r.status===429){aToast('انتظر 10 دقائق قبل تجربة أخرى','warn');return;}
+  if(r.status===404||d.error==='Unknown action'){aToast('الـWorker المنشور أقدم من هذا الاختبار — الصق أحدث worker.js','err',9000);return;}
+  if(d.ok)aToast('نجحت السلسلة كلها وأُرسل إيميل إعادة تعيين حقيقي إلى '+(d.to||'بريدك')+' — افتحه (وتفقّد «غير المرغوبة»)','ok',10000);
+  else{
+    const st=d.steps||{};
+    const why={token:'الـWorker لا يحصل على إذن Google: تحقق من السر FIREBASE_SERVICE_ACCOUNT في Cloudflare',
+      firebase:'Firebase رفض إنشاء الرابط ('+((st.firebase&&st.firebase.why)||'؟')+'): تأكد من صلاحيات حساب الخدمة (Firebase Authentication Admin)',
+      brevo:'Brevo رفض الإرسال ('+((st.brevo&&(st.brevo.status+' '+st.brevo.why))||'؟')+')'}[d.failedAt]||('رمز '+r.status);
+    aToast('فشلت السلسلة عند: '+why,'err',14000);
+  }
+  diagRun();
+}
+
 
 /* ══ QUICK SWITCHES (top of the Dashboard) ══
    Maintenance and "pause points & rewards" are the same two fields of settings/maintenance as in Settings (the Worker and the store already obey them);
