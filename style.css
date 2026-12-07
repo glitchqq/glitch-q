@@ -1334,3 +1334,7 @@ input:-webkit-autofill,input:-webkit-autofill:hover,input:-webkit-autofill:focus
 .ni-msg{color:var(--mid);white-space:pre-line;margin-top:2px}
 
 .consent-note{font-size:11.5px;color:var(--dim);line-height:1.7;margin:-8px 0 14px}
+
+/* ══ points system paused by the owner (settings/maintenance.pointsOff): every points feature disappears ══ */
+html.pts-off .pts-ui{display:none !important}
+@media (max-width:900px){html.pts-off .tabbar{grid-template-columns:repeat(4,1fr)}}

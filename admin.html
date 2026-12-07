@@ -768,6 +768,16 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           <div id="ecoClaims" class="card-list"></div>
         </div>
 
+        <div class="sec" id="ecoPendBox">
+          <div class="sec-title"><i class="fa-solid fa-hourglass-half"></i> نقاط قيد المراجعة <span class="mini-badge" id="ecoPendCount" style="display:none"></span></div>
+          <p class="pf-hint" style="margin-bottom:10px">أثناء <b>إيقاف نظام النقاط</b> لا يرى الزبون أي شيء عن النقاط، لكن ما يكسبه (تسجيل الدخول اليومي، الطلبات المُسلَّمة، مكافأة دعوة صديق) <b>يُسجَّل هنا</b> ولا يُضاف لرصيده. راجعها، ألغِ ما يبدو مشبوهاً، وعند إعادة تشغيل النظام يُعتمد الباقي تلقائياً ويصل الزبون إشعار.</p>
+          <div id="ecoPend" class="card-list"></div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+            <button class="btn btn-p btn-sm" id="ecoPendSettle" onclick="ecoPendSettleAll()"><i class="fa-solid fa-circle-check"></i> اعتماد الكل الآن</button>
+            <span class="pf-hint" id="ecoPendMsg"></span>
+          </div>
+        </div>
+
         <div class="sec">
           <div class="sec-title"><i class="fa-solid fa-sliders"></i> قواعد النقاط</div>
           <p class="pf-hint" style="margin-bottom:12px">النقاط تُموَّل من <b>ربحك</b> من الطلبات المُسلَّمة فقط. لا يستطيع العميل استبدال مكافأة إلا إذا غطّاها رصيده من أرباحك عليه. النقاط المجانية (يومي/عجلة) تبقى مقفلة حتى تفتحها مشترياته.</p>

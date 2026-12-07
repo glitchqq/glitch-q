@@ -1300,22 +1300,40 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   put('users/u9', { points: 5, uid_short: 'ABCDEF123456' });
   put('settings/maintenance', { active: false, pointsOff: true }); _bump();
   const u1 = () => get('users/u1');
-  [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('points paused: the daily streak gives nothing', s === 200 && j.ok === false && j.reason === 'paused' && u1().points === 5 && !u1().streak, JSON.stringify([s, j, u1().points]));
-  [s, j] = await call('/account/spin', { idToken: await tok('u1') }); ck('points paused: the wheel does not spin and does not start its 24-hour wait', j.ok === false && j.reason === 'paused' && !u1().lastSpinAt && u1().points === 5, JSON.stringify([j, u1().lastSpinAt]));
+  [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('points paused: the check-in is COUNTED but held for review (balance untouched, streak runs, no amounts in the answer)', s === 200 && j.ok === true && j.paused === true && j.bonus === undefined && j.points === undefined && u1().points === 5 && u1().streak === 1 && u1().pendPts === 1 && !u1().rewardPool && u1().pendLog.length === 1 && u1().pendLog[0].k === 'streak', JSON.stringify([s, j, u1()]));
+  [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('points paused: a second check-in the same day is refused and adds nothing', j.ok === false && j.reason === 'done' && u1().pendPts === 1, JSON.stringify([j, u1().pendPts]));
+  [s, j] = await call('/account/spin', { idToken: await tok('u1') }); ck('points paused: a wheel spin (only reachable by calling the API: the page hides it) is counted for review and starts its 24-hour wait', j.ok === true && j.paused === true && j.pts === undefined && u1().lastSpinAt > 0 && u1().points === 5 && u1().pendPts === 3 && u1().pendLog.length === 2, JSON.stringify([j, u1().pendPts]));
+  [s, j] = await call('/account/spin', { idToken: await tok('u1') }); ck('points paused: the second spin inside 24 hours waits as usual', j.ok === false && j.reason === 'wait', JSON.stringify(j));
+  [s, j] = await call('/leaderboard', null, { method: 'GET' }); ck('points paused: the public leaderboard is empty (it is made of points)', s === 200 && j.ok === true && Array.isArray(j.top) && j.top.length === 0 && j.paused === true, JSON.stringify([s, j]));
   const claims0 = [...fs.docs.keys()].filter(k => k.startsWith('reward_claims/')).length;
   put('users/u1', { ...u1(), points: 99999, rewardPool: 9999999 });
   [s, j] = await call('/account/redeem', { idToken: await tok('u1'), id: 'any' }); ck('points paused: nothing can be redeemed even with a huge balance, and no claim is created', j.ok === false && j.reason === 'paused' && u1().points === 99999 && [...fs.docs.keys()].filter(k => k.startsWith('reward_claims/')).length === claims0, JSON.stringify(j));
   [s, j] = await call('/account/rewards', { idToken: await tok('u1') }); ck('points paused: the rewards page still loads the balance and says it is paused', s === 200 && j.ok === true && j.paused === true && j.points === 99999, JSON.stringify([s, j.paused, j.points]));
   [s, j] = await call('/account/referral', { idToken: await tok('u1'), ref: 'ABCDEF123456' }); ck('points paused: an invitation link is still recorded (the bonus is only paid by a later order, never during the pause)', j.ok === true && u1().referredBy === 'u9', JSON.stringify(j));
-  put('settings/maintenance', { active: false, pointsOff: false }); _bump(); put('users/u1', { ...u1(), points: 5, rewardPool: 0 });
+  /* the owner reopens the system: the first look at the rewards page credits what was held for review */
+  put('users/u1', { ...u1(), points: 5, rewardPool: 0, notifications: [] });
+  put('settings/maintenance', { active: false, pointsOff: false }); _bump();
+  [s, j] = await call('/account/rewards', { idToken: await tok('u1') }); ck('points resumed: what was held for review (1 + 2) is credited on the first look, the bucket is emptied, and the customer is told', j.ok === true && j.paused === false && j.points === 8 && u1().points === 8 && !u1().pendPts && !u1().pendPool && u1().pendLog.length === 0 && (u1().notifications || []).some(n => /اعتماد/.test(n.title) && /3/.test(n.msg)), JSON.stringify([j.points, u1()]));
+  [s, j] = await call('/account/rewards', { idToken: await tok('u1') }); ck('points resumed: a second look credits nothing more', j.points === 8 && u1().points === 8, j.points);
+  put('users/u1', { ...u1(), points: 5, rewardPool: 0, lastLogin: '2020-01-01' });
   [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('points resumed: the streak works again', j.ok === true && u1().points > 5, JSON.stringify(j));
+  /* the panel's "credit everything now" call: owner only, refused while paused, 12 customers per call, repeated until nothing is left */
+  for (let i = 0; i < 14; i++) put('users/pq' + i, { points: 10, rewardPool: 0, pendPts: 2 + i, pendPool: 0, pendLog: [{ k: 'streak', pts: 2 + i, at: 1 }] });
+  [s, j] = await call('/admin/points-settle', { idToken: await tok('u1') }); ck('settle-all: an ordinary customer is refused', s === 403, s);
+  put('settings/maintenance', { active: false, pointsOff: true }); _bump();
+  [s, j] = await call('/admin/points-settle', { idToken: await adm() }); ck('settle-all: refused while the system is paused', j.ok === false && j.reason === 'paused' && get('users/pq0').points === 10, JSON.stringify(j));
+  put('settings/maintenance', { active: false, pointsOff: false }); _bump();
+  [s, j] = await call('/admin/points-settle', { idToken: await adm() }); ck('settle-all: first call credits 12 customers and says there is more', j.ok === true && j.settled === 12 && j.more === true, JSON.stringify(j));
+  [s, j] = await call('/admin/points-settle', { idToken: await adm() }); ck('settle-all: second call finishes the rest', j.ok === true && j.settled === 2 && j.more === false, JSON.stringify(j));
+  ck('settle-all: balances are credited exactly (10 + held) and the buckets are empty', [...Array(14).keys()].every(i => get('users/pq' + i).points === 12 + i && !get('users/pq' + i).pendPts && get('users/pq' + i).pendLog.length === 0), JSON.stringify(get('users/pq13')));
+  [s, j] = await call('/admin/points-settle', { idToken: await adm() }); ck('settle-all: nothing left to do', j.ok === true && j.settled === 0 && j.more === false, JSON.stringify(j));
   fs.docs.delete('settings/maintenance'); _bump(); put('users/u1', { ...u1(), lastLogin: '2020-01-01' });
   [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('points: with no maintenance document at all the system is ON (default)', j.ok === true, JSON.stringify(j));
   /* fail closed: if the switch cannot be read the points stay stopped */
   { put('users/u1', { ...u1(), lastLogin: '2020-01-01', points: 5 }); _bump();
     const real = globalThis.fetch; globalThis.fetch = async (u, ...a) => String(u).includes('/documents/settings/maintenance') ? new Response('{"error":"boom"}', { status: 500 }) : real(u, ...a);
     try { [s, j] = await call('/account/streak', { idToken: await tok('u1') }); } finally { globalThis.fetch = real; }
-    ck('points: if the pause switch cannot be read the system fails CLOSED (nothing is granted)', j.ok === false && j.reason === 'paused' && u1().points === 5, JSON.stringify([s, j, u1().points])); }
+    ck('points: if the pause switch cannot be read the system fails CLOSED (nothing is credited, it is held for review)', j.ok === true && j.paused === true && u1().points === 5 && u1().pendPts >= 1, JSON.stringify([s, j, u1().points, u1().pendPts])); }
 }
 
 /* ───────── round 8: hostile-input sweep over EVERY route ─────────

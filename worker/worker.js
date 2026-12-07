@@ -106,6 +106,7 @@ export default {
         '/admin/push':             () => handleAdminPush(request, env, cors),
         '/admin/diag':             () => handleAdminDiag(request, env, cors),
         '/admin/retention':        () => handleAdminRetention(request, env, cors),
+        '/admin/points-settle':    () => handleAdminPointsSettle(request, env, cors),
         '/account/invoice-email':  () => handleInvoiceEmail(request, env, cors),
         '/invoice/data':           () => handleInvoiceData(request, env, cors),
         '/admin/invoice-mail':     () => handleAdminInvoiceMail(request, env, cors),
@@ -961,6 +962,7 @@ const NICK_BLOCK = /glitch|admin|support|staff|moderator|مشرف|ادمن|أد�
 let _lb = null, _lbExp = 0;
 async function handleLeaderboard(request, env, cors) {
   if (hit('lb:' + clientIp(request), 30, 60000)) return json({ error: 'Too many requests' }, 429, cors);
+  if (await pointsPaused(env)) return json({ ok: true, top: [], paused: true }, 200, cors);   // the board is made of points: it disappears with them
   if (_lb && Date.now() < _lbExp) return json({ ok: true, top: _lb }, 200, cors);
   const rows = await fsQuery(env, 'users', { order: ['points', 'DESCENDING'], limit: 25 });
   /* a sign-up that never clicked its activation link is not a customer: older versions wrote its profile at sign-up, so keep those off the public board
@@ -1799,12 +1801,12 @@ async function retentionTick(env, { force = false, dry = false, origin = RET_ORI
         if (dry || !spend(8)) continue;
         if (await isBanned(env, r.id)) continue;
         const d = r.data, extra = TIERS[tierIndex(d)].boost, mult = Math.round(effEarnPct(e, extra) / e.earnPct * 100) / 100;
-        const x = await retDeliver(env, origin, ret, r.id, 'abandoned', { name: retName(d), product: cleanText(d.cartName, 100), total: Number(d.cartTotal) || 0, mult: mult > 1 ? mult : 0 }, { cartAt: 0 });
+        const x = await retDeliver(env, origin, ret, r.id, 'abandoned', { name: retName(d), product: cleanText(d.cartName, 100), total: Number(d.cartTotal) || 0, mult: !paused && mult > 1 ? mult : 0 }, { cartAt: 0 });
         if (x.sent && x.mailed) out.mails++;
       }
     }
-    /* 4) win-back: a customer who has gone quiet, with his balance, the next reward, and (honestly) a one-week points boost */
-    if (spend(2)) {
+    /* 4) win-back: a customer who has gone quiet, with his balance, the next reward, and (honestly) a one-week points boost (never during a pause: the whole message is about points) */
+    if (!paused && spend(2)) {
       const rows = await fsQuery(env, 'users', { filters: [['lastPurchaseAt', 'GREATER_THAN', now - 180 * DAY_MS], ['lastPurchaseAt', 'LESS_THAN', now - ret.winbackDays * DAY_MS]], limit: 8 });
       const cand = rows.filter(r => now - (Number(r.data.ret_winback_at) || 0) >= RET_COOL.winback);
       out.winback = cand.length;
@@ -1844,7 +1846,7 @@ async function retentionTick(env, { force = false, dry = false, origin = RET_ORI
         const u = await fsGet(env, `users/${r.data.userId}`);
         if (!u.exists || await isBanned(env, r.data.userId)) continue;
         const d = u.data, red = redeemablePts(d, e), nr = nextReward(red, e.rewards, e);
-        const x = await retDeliver(env, origin, ret, r.data.userId, 'thanks', { name: retName(d), product: cleanText(r.data.product || '', 100), points: Math.max(0, Math.floor(Number(d.points) || 0)), rewardName: nr ? nr.reward.name : '', missing: nr ? nr.missing : 0 });
+        const x = await retDeliver(env, origin, ret, r.data.userId, 'thanks', { name: retName(d), product: cleanText(r.data.product || '', 100), points: Math.max(0, Math.floor(Number(d.points) || 0)), rewardName: nr && !paused ? nr.reward.name : '', missing: nr ? nr.missing : 0 });
         if (x.sent && x.mailed) out.mails++;
       }
     }
@@ -2289,7 +2291,8 @@ function normDay(v) {
 async function handleStreak(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
   const [paused, e] = await Promise.all([pointsPaused(env), loadEcon(env)]);
-  if (paused) return json({ ok: false, reason: 'paused' }, 200, cors);
+  /* While the owner has the points system paused the check-in is still COUNTED (the streak keeps running) but the points go to the customer's
+     "under review" bucket (pend*), and the answer carries no amounts: the storefront shows nothing about points during a pause. */
   if (await claimDue(env, g.uid, 's') && await freeClaimOver(env, g.uid, 's', request)) return json({ ok: false, reason: 'device_limit' }, 200, cors);
   const today = dzDay(), yesterday = dzDay(-1);
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {
@@ -2299,17 +2302,18 @@ async function handleStreak(request, env, cors) {
     const streak = last === yesterday ? (Number(cur.data.streak) || 0) + 1 : 1;
     const week = streak % 7 === 0;                                           // every 7th consecutive day pays the weekly bonus on top of the daily amount
     const bonus = e.checkinPts + (week ? e.weekBonusPts : 0);
+    if (paused) return { fields: { streak, lastLogin: today, ...(bonus ? pendFields(cur.data, 'streak', bonus, 0, 0) : {}) }, _bonus: bonus, _streak: streak, _week: week };
     return { fields: { streak, lastLogin: today }, transforms: bonus ? { inc: { points: bonus } } : {}, _bonus: bonus, _streak: streak, _week: week };
   });
   if (res.aborted) return json({ ok: false, reason: res.abort }, res.abort === 'done' ? 200 : 404, cors);
   if (!res.ok) return json({ error: 'Please try again' }, 503, cors);
+  if (paused) return json({ ok: true, paused: true, streak: res.out._streak, lastLogin: today }, 200, cors);
   return json({ ok: true, bonus: res.out._bonus, streak: res.out._streak, week: res.out._week, lastLogin: today, points: (Number(res.cur.data.points) || 0) + res.out._bonus }, 200, cors);
 }
 
 async function handleSpin(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
   const [paused, e] = await Promise.all([pointsPaused(env), loadEcon(env)]);
-  if (paused) return json({ ok: false, reason: 'paused' }, 200, cors);
   if (await claimDue(env, g.uid, 'w') && await freeClaimOver(env, g.uid, 'w', request)) return json({ ok: false, reason: 'device_limit' }, 200, cors);
   const now = Date.now();
   const idx = randomInt(SPIN_SLOTS), prize = { pts: e.wheelPts };             // fixed prize; the slice is only where the animation stops
@@ -2317,6 +2321,7 @@ async function handleSpin(request, env, cors) {
     if (!cur.exists) return { abort: 'nouser' };
     const last = Number(cur.data.lastSpinAt) || 0;
     if (now - last < 86400000) return { abort: { reason: 'wait', remainingMs: 86400000 - (now - last) } };
+    if (paused) return { fields: { lastSpinAt: now, ...(prize.pts > 0 ? pendFields(cur.data, 'spin', prize.pts, 0, 0) : {}) }, transforms: { inc: { spins: 1 } } };   // counted, held for review, nothing shown
     return { fields: { lastSpinAt: now }, transforms: { inc: { spins: 1, ...(prize.pts > 0 ? { points: prize.pts } : {}) } } };
   });
   if (res.aborted) {
@@ -2325,7 +2330,53 @@ async function handleSpin(request, env, cors) {
     return json({ ok: false, reason: 'nouser' }, 404, cors);
   }
   if (!res.ok) return json({ error: 'Please try again' }, 503, cors);
+  if (paused) return json({ ok: true, paused: true, index: idx }, 200, cors);
   return json({ ok: true, index: idx, pts: prize.pts, points: (Number(res.cur.data.points) || 0) + prize.pts, spins: (Number(res.cur.data.spins) || 0) + 1 }, 200, cors);
+}
+
+/* ── points "under review" ──────────────────────────────────────────────────────────────────────────────────────────────
+   While settings/maintenance.pointsOff is on, everything a customer earns (check-in, wheel, delivered orders, the bonus for an invited friend)
+   is added to users/{uid}.pendPts / pendPool / pendRefPts instead of points / rewardPool / refPoints, with a short log (pendLog, newest 30)
+   the owner can read in the panel. Nothing is shown to the customer. When the owner switches the system back on, settlePending() moves the
+   bucket into the real balance — per customer, the first time the Worker sees him (rewards / check-in / spin / redeem), or all at once from
+   the panel (/admin/points-settle). The admin panel writes the same fields when it delivers an order during a pause (admin.js completeOrder). */
+const PEND_LOG_MAX = 30;
+function pendFields(cur, kind, pts, pool, refPts) {
+  const log = Array.isArray(cur.pendLog) ? cur.pendLog.filter(x => x && typeof x === 'object').slice(-(PEND_LOG_MAX - 1)) : [];
+  log.push({ k: String(kind).slice(0, 12), pts: Math.max(0, Math.floor(pts)), at: Date.now() });
+  return {
+    pendPts: Math.max(0, Math.floor(Number(cur.pendPts) || 0)) + Math.max(0, Math.floor(pts)),
+    pendPool: Math.max(0, Math.floor(Number(cur.pendPool) || 0)) + Math.max(0, Math.floor(pool)),
+    pendRefPts: Math.max(0, Math.floor(Number(cur.pendRefPts) || 0)) + Math.max(0, Math.floor(refPts)),
+    pendLog: log,
+  };
+}
+const hasPending = d => !!d && (Math.floor(Number(d.pendPts) || 0) > 0 || Math.floor(Number(d.pendPool) || 0) > 0);
+async function settlePending(env, uid) {
+  const res = await fsUpdate(env, `users/${uid}`, cur => {
+    if (!cur.exists || !hasPending(cur.data)) return { abort: 'none' };
+    const p = Math.max(0, Math.floor(Number(cur.data.pendPts) || 0)), w = Math.max(0, Math.floor(Number(cur.data.pendPool) || 0)), rp = Math.max(0, Math.floor(Number(cur.data.pendRefPts) || 0));
+    const note = { title: '🎉 تم اعتماد نقاطك', msg: `انتهت مراجعة نقاطك وأُضيف ${p.toLocaleString('en-US')} نقطة إلى رصيدك. شكراً لوجودك معنا!`, date: dzDate(), read: false, kind: 'msg' };
+    return { fields: { pendPts: 0, pendPool: 0, pendRefPts: 0, pendLog: [] }, transforms: { inc: { points: p, rewardPool: w, ...(rp ? { refPoints: rp } : {}) }, arrayUnion: { notifications: [note] } }, _p: p, _w: w, _rp: rp };
+  });
+  return res.ok ? { ok: true, pts: res.out._p, pool: res.out._w, refPts: res.out._rp } : { ok: false };
+}
+
+// POST /admin/points-settle { idToken }  — owner only. Credits the "under review" points of up to 12 customers per call (the free plan allows 50 sub-requests
+// per invocation); the panel repeats the call while `more` is true. Refused while the points system is paused.
+async function handleAdminPointsSettle(request, env, cors) {
+  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
+  const body = await readJson(request, 2048);
+  if (!body) return json({ error: 'Invalid data' }, 400, cors);
+  const a = await who(body.idToken, env, cors, false);
+  if (a.err) return a.err;
+  if (!isAdminClaims(a.claims, env)) return json({ error: 'Forbidden' }, 403, cors);
+  if (hit('apts', 60, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+  if (await pointsPaused(env)) return json({ ok: false, reason: 'paused' }, 200, cors);
+  const rows = await fsQuery(env, 'users', { filters: [['pendPts', 'GREATER_THAN', 0]], limit: 13 });
+  let done = 0, pts = 0;
+  for (const r of rows.slice(0, 12)) { const x = await settlePending(env, r.id); if (x.ok) { done++; pts += x.pts; } }
+  return json({ ok: true, settled: done, pts, more: rows.length > 12 }, 200, cors);
 }
 
 // What the customer may redeem right now. Nothing here reveals cost prices or margins (only a multiplier like ×1.25, never a percentage of profit).
@@ -2335,6 +2386,10 @@ async function handleRewards(request, env, cors) {
   if (!u.exists) return json({ ok: false, reason: 'nouser' }, 404, cors);
   const now = Date.now();
   let d = u.data;
+  if (!paused && hasPending(d)) {                          // the owner reopened the system: what was earned during the pause is credited now
+    const x = await settlePending(env, g.uid);
+    if (x.ok) d = { ...d, points: (Number(d.points) || 0) + x.pts, rewardPool: (Number(d.rewardPool) || 0) + x.pool, refPoints: (Number(d.refPoints) || 0) + x.refPts, pendPts: 0, pendPool: 0, pendRefPts: 0 };
+  }
   if (!d.firstSeenAt) {                                   // the expiry clock of a customer with no delivered order starts the first time we see him
     const w = await fsCommit(env, [fsWrite(env, `users/${g.uid}`, { fields: { firstSeenAt: now }, precondition: { exists: true } })]);
     if (w.ok) d = { ...d, firstSeenAt: now };
@@ -3754,7 +3809,7 @@ function buildVerifyEmail(verifyLink, firstName) {
     mSteps([
       'تفتح صفحة تؤكد تفعيل حسابك.',
       'ارجع إلى المتجر وسجّل الدخول بالبريد وكلمة المرور.',
-      'اطلب بطاقاتك وتابع طلباتك ونقاطك من حسابك.',
+      'اطلب بطاقاتك وتابع طلباتك من حسابك.',
     ], t),
     mGap(10),
     mSmall('إذا لم يعمل الزر، انسخ هذا الرابط والصقه في المتصفح:'),

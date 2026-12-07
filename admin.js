@@ -355,6 +355,14 @@ function closeConfirmModal(){document.getElementById('confirmModal').classList.a
    Same arithmetic as monthEndISO() in worker.js; worker.test.mjs checks the two agree. */
 function codeUntil(ms){const d=new Date((ms||Date.now())+3600000);const y=d.getUTCFullYear(),m=d.getUTCMonth();const last=new Date(Date.UTC(y,m+1,0)).getUTCDate();return `${y}-${String(m+1).padStart(2,'0')}-${String(last).padStart(2,'0')}`;}
 
+/* Points earned while the owner has the points system paused go to a per-customer "under review" bucket (same arithmetic as pendFields() in worker.js).
+   worker.js credits it when the system is switched back on. Newest 30 log lines are kept for the owner to read. */
+function pendMerge(cur,kind,pts,pool,refPts){
+  cur=cur||{};const n=v=>Math.max(0,Math.floor(Number(v)||0));
+  const log=(Array.isArray(cur.pendLog)?cur.pendLog.filter(x=>x&&typeof x==='object'):[]).slice(-29);
+  log.push({k:String(kind).slice(0,12),pts:n(pts),at:Date.now()});
+  return {pendPts:n(cur.pendPts)+n(pts),pendPool:n(cur.pendPool)+n(pool),pendRefPts:n(cur.pendRefPts)+n(refPts),pendLog:log};
+}
 /* Marks an order done and pays the customer ONCE. Points are no longer "1 per 1000 DZD": they are a share of the
    PROFIT of this order (econ.js), and the same amount is added to the customer's reward pool, so a free reward can
    never cost the store more than the store earned. The invited friend's FIRST delivered order also pays the person
@@ -364,7 +372,7 @@ async function completeOrder(orderId,notif,opts){
   const FV=firebase.firestore.FieldValue;
   const e=await ensureEcon();
   if(e._failed)throw new Error('تعذّر قراءة قواعد النقاط — لم يُسلَّم الطلب. أعد المحاولة');
-  /* the owner's "pause points" switch: while it is on the order is delivered normally, but no points, reward pool or referral bonus are paid */
+  /* the owner's "pause points" switch: while it is on the order is delivered normally and the points it earns are COUNTED but held "under review" in users/{uid}.pend* (the customer sees nothing); they are credited when the owner switches the system back on */
   let paused;try{const ms=await db.collection('settings').doc('maintenance').get();paused=ms.exists&&ms.data().pointsOff===true;}catch(er){throw new Error('تعذّر قراءة مفتاح إيقاف النقاط — لم يُسلَّم الطلب. أعد المحاولة');}
   await ensureProds();
   const oref=db.collection('orders').doc(orderId);
@@ -375,7 +383,7 @@ async function completeOrder(orderId,notif,opts){
     if(o.awarded===false&&uid&&uid!=='guest'){   /* only orders created by the new Worker carry awarded:false; older orders were already paid when they were placed */
       uref=db.collection('users').doc(uid);us=await tx.get(uref);
       const u=us.exists?us.data():null;
-      if(!paused&&u&&u.referredBy&&u.referredBy!==uid&&!u.refRewarded&&(Number(o.totalDZD)||0)>=e.refMinOrderDZD){
+      if(u&&u.referredBy&&u.referredBy!==uid&&!u.refRewarded&&(Number(o.totalDZD)||0)>=e.refMinOrderDZD){
         /* fraud engine: no referral bonus when the two accounts are linked (same device / phone / inbox …). Unreadable flag → no bonus (safe side; the order itself is unaffected). */
         let blocked=!!(o.risk&&Array.isArray(o.risk.why)&&o.risk.why.some(w=>String(w).split(':')[0]==='ref_link'));
         if(!blocked){try{const fz=await tx.get(db.collection('fraud_users').doc(uid));blocked=fz.exists&&fz.data().refBlocked===true;}catch(er){blocked=true;}}
@@ -396,17 +404,19 @@ async function completeOrder(orderId,notif,opts){
       const tier=GQEcon.tierOf(ud);
       const bPP=(Number(ud.boostUntil)||0)>=ots?Math.max(0,Math.floor(Number(ud.boostPP)||0)):0;
       const extra=Math.max(tier.boost,bPP);
-      const pts=paused?0:GQEcon.earnPts(pr.profit,e,extra);
+      const pts=GQEcon.earnPts(pr.profit,e,extra);
       const upd={orders:FV.increment(1),totalSpend:FV.increment(total),lastPurchaseAt:Date.now(),cartAt:0};   /* lastPurchaseAt restarts the 12-month expiry clock and the win-back timer; cartAt:0 ends any "abandoned order" reminder */
       const boostUsed=bPP>tier.boost;   /* it counts as used only if it actually paid more than his tier would have */
       if(boostUsed){upd.boostPP=0;upd.boostUntil=0;}   /* a win-back boost is used once */
       if(!paused){upd.points=FV.increment(pts);upd.rewardPool=FV.increment(pts*e.ptDZD);}
+      else if(pts>0)Object.assign(upd,pendMerge(ud,'order',pts,pts*e.ptDZD,0));   /* held for review: same arithmetic, separate bucket */
       if(notif)upd.notifications=FV.arrayUnion(notif);
       let rp=0;
       if(rs&&rs.exists){
         rp=GQEcon.refPts(pr.profit,e);
         upd.refRewarded=true;
-        tx.update(rref,{points:FV.increment(rp),rewardPool:FV.increment(rp*e.ptDZD),referrals:FV.increment(1),refPoints:FV.increment(rp)});
+        if(paused)tx.update(rref,{...pendMerge(rs.data()||{},'ref',rp,rp*e.ptDZD,rp),referrals:FV.increment(1)});   /* the bonus for the inviter is held too */
+        else tx.update(rref,{points:FV.increment(rp),rewardPool:FV.increment(rp*e.ptDZD),referrals:FV.increment(1),refPoints:FV.increment(rp)});
       }
       tx.update(uref,upd);
       tx.set(db.collection('order_econ').doc(orderId),{orderId,userId:uid,revenue:pr.revenue,cost:pr.cost,profit:pr.profit,estimated:pr.estimated,pts,refPts:rp,paused,tier:tier.id,extraPP:extra,effPct:GQEcon.effEarnPct(e,extra),boostUsed,refUserId:(rs&&rs.exists)?u_ref(us):null,refSkipped,ptDZD:e.ptDZD,earnPct:e.earnPct,refPct:e.refPct,ts:FV.serverTimestamp()});
@@ -1366,8 +1376,8 @@ async function loadSettings2(){
 }
 async function togglePointsOff(){
   const el=document.getElementById('pointsOffMode'),on=el.checked;
-  if(on&&!confirm('إيقاف نظام النقاط؟ لن تُمنح نقاط ولن يستبدل أحد مكافأة حتى تعيد تشغيله، والطلبات التي تُسلَّم أثناء الإيقاف لا تأخذ نقاطاً بأثر رجعي.')){el.checked=false;return;}
-  try{await db.collection('settings').doc('maintenance').set({pointsOff:on},{merge:true});aToast(on?'تم إيقاف نظام النقاط':'تم تشغيل نظام النقاط','ok');}
+  if(on&&!confirm('إيقاف نظام النقاط؟\n• يختفي كل شيء عن النقاط من الموقع.\n• ما يكسبه الزبائن أثناء الإيقاف يُسجَّل «قيد المراجعة» ولا يظهر لهم، ويُعتمد عند إعادة التشغيل.\n• لا استبدال مكافآت حتى تعيد التشغيل.')){el.checked=false;return;}
+  try{await db.collection('settings').doc('maintenance').set({pointsOff:on},{merge:true});aToast(on?'تم إيقاف نظام النقاط وإخفاؤه من الموقع':'تم تشغيل نظام النقاط — يُعتمد المعلّق تلقائياً','ok');if(!on&&typeof ecoPendSettleAll==='function')setTimeout(()=>{ecoPendSettleAll(true);},17000);}
   catch(e){el.checked=!on;aToast('تعذّر الحفظ: '+errCode(e),'err');}
   try{qsLoad();}catch(e){}
 }
