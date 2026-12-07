@@ -54,7 +54,7 @@ ck('audit flags a product that earns nothing', E.audit(E.normEcon({ costs: { p5:
 
 /* ───────── the real completeOrder() from admin.js on a tiny in-memory Firestore ───────── */
 const src = readFileSync(new URL('../admin.js', import.meta.url), 'utf8');
-const fnSrc = src.slice(src.indexOf('async function completeOrder'), src.indexOf('async function confirmDelivery'));
+const fnSrc = src.slice(src.indexOf('function pendMerge'), src.indexOf('async function confirmDelivery'));   // pendMerge() sits right before completeOrder()
 function world(econRaw, products) {
   const store = new Map();
   const T = { inc: 'inc', union: 'union', ts: 'ts' };
@@ -105,17 +105,17 @@ const econCost = { costs: { p15: 4000, p5: 1500 }, marginPct: 5 };
   w.store.set('orders/p1', mkOrder());
   await w.completeOrder('p1', { title: 't' });
   const u = w.store.get('users/cust'), r = w.store.get('users/ref'), o = w.store.get('orders/p1'), l = w.store.get('order_econ/p1');
-  ck('points paused: the order is delivered, the customer gets NO points and NO reward pool', o.status === 'done' && u.points === 5 && u.rewardPool === 0, JSON.stringify(u));
+  ck('points paused: the order is delivered; the points it earns (20, pool 200) are HELD for review, his balance and reward pool are untouched', o.status === 'done' && u.points === 5 && u.rewardPool === 0 && u.pendPts === 20 && u.pendPool === 200 && u.pendLog.length === 1 && u.pendLog[0].k === 'order' && u.pendLog[0].pts === 20, JSON.stringify(u));
   ck('points paused: the purchase still counts in his order count and spend (statistics are not points)', u.orders === 1 && u.totalSpend === 4500, JSON.stringify(u));
-  ck('points paused: the inviter is NOT paid and the friend\'s one-time bonus is not burnt', r.points === 5 && r.referrals === 0 && !u.refRewarded, JSON.stringify([r, u.refRewarded]));
-  ck('points paused: the order is closed (awarded) so it can never pay points retroactively, and the ledger says why', o.awarded === true && l && l.pts === 0 && l.refPts === 0 && l.paused === true, JSON.stringify(l));
+  ck('points paused: the inviter\'s bonus is counted but HELD (balance untouched, referral counted once, bucket = ref points, pool = pts × ptDZD) and the friend\'s one-time bonus is spent', r.points === 5 && r.rewardPool === 0 && r.referrals === 1 && r.pendPts > 0 && r.pendPts === r.pendRefPts && r.pendPool === r.pendPts * 10 && u.refRewarded === true && r.refPoints === 0, JSON.stringify([r, u.refRewarded]));
+  ck('points paused: the order is closed (awarded) so it can never pay points retroactively, and the ledger says why', o.awarded === true && l && l.pts === 20 && l.refPts === r.pendPts && l.paused === true, JSON.stringify(l));
   await w.completeOrder('p1', { title: 't2' });
   w.store.set('settings/maintenance', { active: false, pointsOff: false });
   await w.completeOrder('p1', { title: 't3' });
-  ck('points paused: re-sending codes for that order after the switch is turned off still pays nothing', w.store.get('users/cust').points === 5 && w.store.get('users/cust').orders === 1);
+  ck('points paused: re-sending codes for that order after the switch is turned off pays / holds nothing more (no double count)', w.store.get('users/cust').points === 5 && w.store.get('users/cust').pendPts === 20 && w.store.get('users/ref').pendPts === r.pendPts && w.store.get('users/cust').orders === 1);
   w.store.set('orders/p2', mkOrder());
   await w.completeOrder('p2', null);
-  ck('points resumed: the NEXT order pays normally again (20 pts) and the invitation bonus is paid then', w.store.get('users/cust').points === 25 && w.store.get('users/ref').points === 25 && w.store.get('users/cust').refRewarded === true, JSON.stringify([w.store.get('users/cust'), w.store.get('users/ref')]));
+  ck('points resumed: the NEXT order pays normally again (20 pts); the invitation bonus was already counted during the pause, so it is NOT paid a second time', w.store.get('users/cust').points === 25 && w.store.get('users/ref').points === 5 && w.store.get('users/ref').referrals === 1 && w.store.get('users/cust').refRewarded === true, JSON.stringify([w.store.get('users/cust'), w.store.get('users/ref')]));
   const w2 = world(econCost, prods); w2.store.set('users/cust', { points: 5, rewardPool: 0, orders: 0, totalSpend: 0, notifications: [] }); w2.store.set('orders/p3', mkOrder());
   w2.failReads(true); let threw = false; try { await w2.completeOrder('p3', null); } catch { threw = true; }
   ck('points: if the pause switch cannot be read the order is NOT delivered (fails closed) and nothing is written', threw && w2.store.get('orders/p3').status === 'pending' && w2.store.get('users/cust').points === 5); }
@@ -211,7 +211,7 @@ ck('liability: exposure counts only redeemable points (min of points and pool), 
   w = mk({ orders: 6, boostPP: 3, boostUntil: Date.now() + day }); await w.completeOrder('o1', null); u = w.store.get('users/cust');
   ck('perks never stack: pro (+6) with a +3 boost → the larger one (46% → 23 pts), and the unused small boost is not consumed', u.points === 23 && u.boostPP === 3, JSON.stringify(u));
   w = mk({ orders: 15, boostPP: 10, boostUntil: Date.now() + day }); w.store.set('settings/maintenance', { pointsOff: true }); await w.completeOrder('o1', null);
-  ck('points paused: no tier perk, no boost, nothing — but the purchase still restarts his expiry clock', w.store.get('users/cust').points === 0 && w.store.get('users/cust').lastPurchaseAt > 0, JSON.stringify(w.store.get('users/cust')));
+  ck('points paused: tier perk + boost apply to what is HELD (balance stays 0) and the purchase restarts his expiry clock', w.store.get('users/cust').points === 0 && w.store.get('users/cust').pendPts > 20 && w.store.get('users/cust').lastPurchaseAt > 0, JSON.stringify(w.store.get('users/cust')));
   w = mk({}, { awarded: undefined }); delete w.store.get('orders/o1').awarded; await w.completeOrder('o1', { title: 'n' }); u = w.store.get('users/cust');
   ck('legacy order (no awarded flag): no points again, but the delivery still resets lastPurchaseAt / cartAt', u.points === 0 && u.lastPurchaseAt > 0 && u.cartAt === 0, JSON.stringify(u));
   w = mk({}, { doneAt: 1234 }); await w.completeOrder('o1', null); ck('doneAt is fixed at the FIRST delivery — a re-send never moves the thank-you timer', w.store.get('orders/o1').doneAt === 1234, w.store.get('orders/o1').doneAt); }
