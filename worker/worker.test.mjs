@@ -199,7 +199,7 @@ function seed() {
 
 /* ───────── access control basics ───────── */
 seed();
-let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v19', s === 200 && j.ok && j.v === 19, JSON.stringify(j));
+let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v20', s === 200 && j.ok && j.v === 20, JSON.stringify(j));
 [s] = await call('/health', null, { method: 'GET', origin: 'https://evil.example' }); ck('foreign Origin → 403', s === 403);
 [s] = await call('/health', null, { method: 'GET', origin: 'https://glitchqq.github.io.evil.com' }); ck('lookalike Origin (prefix attack) → 403', s === 403, s);
 [s] = await call('/health', null, { method: 'GET', origin: '' }); ck('no Origin → 403', s === 403, s);
@@ -559,7 +559,7 @@ seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'OFFX', type: 'fixe
 seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'FULL', type: 'fixed', value: 300, active: true, featured: true, maxUses: 2, usedCount: 2 }] });
 [s, j] = await call('/offer', null, { method: 'GET' }); ck('offer: featured but fully used → ok:false', j.ok === false, JSON.stringify(j));
 { const ip = '9.9.9.9'; let last = 0; for (let i = 0; i < 70; i++) [last] = await call('/offer', null, { method: 'GET', ip }); ck('offer: per-IP rate limit', last === 429, last); }
-[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v19', j.v === 19, JSON.stringify(j));
+[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v20', j.v === 20, JSON.stringify(j));
 
 /* ───────── reset-password limiter, maintenance/ticker ───────── */
 seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { text: 'hello' });
@@ -598,6 +598,21 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   const big = JSON.stringify({ email: 'a@b.co', pad: 'x'.repeat(200000) });
   [rs] = await raw('/reset-password', big, '20.0.2.1'); ck('reset-password: oversized body rejected (400) instead of being parsed', rs === 400, rs);
   [rs] = await raw('/account/revoke-sessions', JSON.stringify({ idToken: 'x', pad: 'x'.repeat(200000) }), '20.0.2.2'); ck('revoke-sessions: oversized body rejected (400)', rs === 400, rs);
+  /* durable caps on the "new login" alert (the 5-minute spacing alone lives in one isolate's memory) */
+  { seed(); fs.brevo = []; put('users/ala', { points: 5, prefs: { loginAlerts: true } });
+    const tk = await mk({ sub: 'ala', email: 'ala@example.com', email_verified: true }); let sent = 0;
+    for (let i = 0; i < 6; i++) { _skew += 301000; const [, jj] = await call('/account/login-alert', { idToken: tk }); if (jj.sent === true) sent++; }
+    ck('login-alert: one account gets at most 3 alert mails a day however often it calls (6 calls → 3 mails)', sent === 3 && fs.brevo.length === 3, JSON.stringify([sent, fs.brevo.length]));
+    for (let i = 0; i < 45; i++) { put('users/alx' + i, { points: 5, prefs: { loginAlerts: true } }); }
+    fs.brevo = []; let n2 = 0;
+    for (let i = 0; i < 45; i++) { const [, jj] = await call('/account/login-alert', { idToken: await mk({ sub: 'alx' + i, email: 'alx' + i + '@example.com', email_verified: true }) }); if (jj.sent === true) n2++; }
+    ck('login-alert: the whole store sends at most 40 alert mails a day (the shared mail quota also carries the order codes)', n2 <= 37 && fs.brevo.length === n2 && n2 >= 30, JSON.stringify([n2, fs.brevo.length])); }
+  /* IPv6: a customer owns a whole /64, so rotating addresses inside it must not dodge a per-network limit */
+  { let last = 0; for (let i = 0; i < 21; i++) { [last] = await call('/account/claim-email', {}, { ip: '2001:db8:aa:bb:' + (i + 1).toString(16) + '::' + (i + 7).toString(16) }); }
+    ck('ipv6: 21 requests from 21 different addresses of ONE /64 hit the per-network limit (429)', last === 429, last);
+    let other = 0; for (let i = 0; i < 21; i++) { [other] = await call('/account/claim-email', {}, { ip: '2001:db8:cc:' + (i + 1).toString(16) + '::1' }); }
+    ck('ipv6: 21 requests from 21 different /64 networks are NOT lumped together', other !== 429, other);
+    const [v4] = await call('/account/claim-email', {}, { ip: '203.0.113.9' }); ck('ipv4: unchanged', v4 !== 429, v4); }
   [rs] = await raw('/account/login-alert', JSON.stringify({ idToken: 'x', pad: 'x'.repeat(200000) }), '20.0.2.3'); ck('login-alert: oversized body rejected (400)', rs === 400, rs);
   [rs] = await raw('/account/login-alert', JSON.stringify({ idToken: await mk({ email_verified: true }) }), '20.0.2.4'); ck('login-alert: a normal token body is still accepted by the size cap', rs === 200 || rs === 500 || rs === 502, rs);
 }
@@ -639,7 +654,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   /* ── account verification mail + phone layout guarantees ── */
   ck('mail verify: link is in the button, the fallback and the text version', (verify.match(/href="https:\/\/glitchqq\.github\.io\/glitch-q\/reset\.html\?mode=verifyEmail&amp;oobCode=abc123"/g) || []).length === 2 && T.buildVerifyText(vlink, 'Ali').includes(vlink));
   ck('mail verify: Arabic copy — activate button, what happens next, "not you? ignore", never-ask-for-password promise', /تفعيل الحساب/.test(verify) && /ماذا بعد الضغط/.test(verify) && /لم تنشئ حساباً/.test(verify) && /لن نطلب منك كلمة المرور أبداً/.test(verify));
-  ck('mail verify: the first name is escaped (no live markup)', !/<script>x/.test(verify) && /&lt;script&gt;x&lt;\/script&gt;Ali/.test(verify));
+  ck('mail verify: the first name carries no markup at all (letters only: "<script>x</script>Ali" becomes plain words)', !/<script/.test(verify) && !/&lt;script/.test(verify) && /script x script Ali/.test(verify));
   ck('mail verify: a refused name is not printed in the greeting (falls back to the plain greeting)', !/كسمك/.test(T.buildVerifyEmail(vlink, 'كسمك')) && !/fuck/i.test(T.buildVerifyEmail(vlink, 'fuck')) && !/أهلاً/.test(T.buildVerifyEmail(vlink, 'fuck')), 'greeting');
   ck('mail verify: a normal name that merely resembles a refused word is still greeted', /Monique/.test(T.buildVerifyEmail(vlink, 'Monique')));
   ck('mail verify: works without a name too', /فعّل حسابك/.test(T.buildVerifyEmail(vlink, '')) && !/أهلاً/.test(T.buildVerifyEmail(vlink, '')));
@@ -885,7 +900,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   seed();
   let [st, jj] = await call('/admin/diag', { idToken: await tok('u1'), action: 'run' }); ck('system check: an ordinary customer is refused', st === 403);
   [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' });
-  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 19 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
+  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 20 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
   ck('system check: warns that the sender is a free mailbox (Gmail) — the usual reason mail lands in spam', jj.brevo.sender.freeMailbox === true);
   fs.brevoSenders = []; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' }); fs.brevoSenders = null;
   ck('system check: a sender Brevo does not know is reported', st === 200 && jj.brevo.sender.found === false);
@@ -2036,7 +2051,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   const adm = () => mk({ sub: 'adm', email: 'kadirom7k777@gmail.com', email_verified: true, firebase: { sign_in_provider: 'google.com' } });
   const ai = (extra = {}) => call('/admin/ai/draft', { kind: 'newsletter', brief: 'نشرة عن عرض نهاية الأسبوع على بطاقات 20€ و50€', ...extra });
   const dkey = () => 'rate_limits/ai_' + dzDayT();
-  const dzDayT = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const dzDayT = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now()));   // the suite's skewed clock, like the Worker's
   let s, j;
   const GOOD = 'SUBJECT: عرض نهاية الأسبوع\nPREVIEW: لا تفوّتها\nBUTTON: تسوّق الآن\nBODY:\nمرحباً يا جيمر!\n\n## العرض\n- بطاقة 20€ بسعر خاص\n- بطاقة 50€ بسعر خاص\n\nللتفاصيل زر موقعنا.';
   let calls = [];

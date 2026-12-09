@@ -131,7 +131,20 @@ export default {
    SMALL SHARED HELPERS
 ═══════════════════════════════════════ */
 function clientIp(request) {
-  return request.headers.get('CF-Connecting-IP') || 'unknown';
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  return ip.includes(':') ? ipv6Net64(ip) : ip;
+}
+/* An IPv6 customer owns a whole /64 (2^64 addresses): counting single addresses would let one machine dodge every per-network limit by rotating them.
+   Every limiter therefore sees the /64 prefix. IPv4 and IPv4-mapped addresses are unchanged. */
+function ipv6Net64(ip) {
+  try {
+    const s = String(ip).toLowerCase().split('%')[0];
+    if (s.includes('.')) return ip;
+    const parts = s.split('::'), head = parts[0] ? parts[0].split(':') : [], tail = parts.length > 1 && parts[1] ? parts[1].split(':') : [];
+    const all = parts.length > 1 ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+    if (all.length !== 8 || all.some(x => !/^[0-9a-f]{1,4}$/.test(x))) return ip;
+    return all.slice(0, 4).map(x => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+  } catch { return ip; }
 }
 
 // Sliding-window counter kept in memory (best effort per Worker instance).
@@ -1060,7 +1073,7 @@ function buildInvoiceData(oid, o, u, cat, accountEmail) {
     return { name: cleanText(l.name, 80) || '—', region: cleanText(p.sub, 40) || '—', qty, unit, total: qty * unit };
   });
   const first = cleanText(u.firstName || '', 40), last = cleanText(u.lastName || '', 40);
-  let customer = [first, last].filter(Boolean).join(' ') || cleanText(u.name, 80);
+  let customer = lettersOnly([first, last].filter(Boolean).join(' ') || cleanText(u.name, 80), 60);
   if (!customer || NF.bad(customer)) customer = 'Customer';
   const contact = cleanText(o.receiveContact, 254);
   const email = o.receiveMethod === 'email';
@@ -2525,7 +2538,7 @@ function maskEmail(e) {
   const [u, d] = String(e).split('@');
   return (u.length <= 2 ? u[0] + '*' : u.slice(0, 2) + '***') + '@' + d;
 }
-const WORKER_V = 19;
+const WORKER_V = 20;
 const MAIL_FROM = { name: 'Glitch Q', email: 'glitchq1q@gmail.com' };
 // A rolling record of the last 40 mails (mail_log/recent — owner/Worker only by the catch-all rule): kind, ok, Brevo's status, a short reason,
 // a MASKED address. It is what the owner reads in the panel's "System check" when "the mail did not arrive". Best effort: never throws.
@@ -3324,6 +3337,9 @@ async function handleLoginAlert(request, env, cors) {
   const email = String(claims.email || '').toLowerCase();
   if (!email || claims.email_verified !== true) return json({ ok: true, sent: false }, 200, cors);
   if (throttled('alert_' + uid, 5 * 60 * 1000)) return json({ ok: true, sent: false }, 200, cors);
+  /* durable caps (the 5-minute spacing above lives in one isolate's memory): at most 3 alerts per account per day and 40 for the whole store, so
+     nobody can use his own "alert me on new logins" switch to burn the mail quota that carries the order codes */
+  if (await dHit(env, 'alert_' + (await sha256Hex(uid)).slice(0, 24) + '_' + dzDay(), 3, 129600) || await dHit(env, 'alertall_' + dzDay(), 40, 129600)) return json({ ok: true, sent: false }, 200, cors);
 
   const PROJECT_ID = env.FIREBASE_PROJECT_ID || 'glitch-q';
   const fsToken = await getFirebaseToken(env);
@@ -3795,7 +3811,8 @@ Glitch Q`;
 
 /* ── 1b) account verification ────────────────────────────────────────── */
 // (this part of the file is also evaluated on its own by the template tests, so it must not lean on helpers defined above it)
-const mailName = (s) => safeName(String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30));
+const lettersOnly = (s, n) => String(s == null ? '' : s).replace(/[^\p{L}\p{M}\s.'’-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, n);   // a name printed in OUR mail can never carry links, digits or sentences
+const mailName = (s) => safeName(lettersOnly(s, 30));
 function buildVerifyEmail(verifyLink, firstName) {
   const link = escHtml(verifyLink);
   const t = MAIL_TONE.crimson;
