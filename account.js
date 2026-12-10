@@ -22,7 +22,7 @@ const NICK_BLOCK=/glitch|admin|support|staff|moderator|مشرف|ادمن|أدم�
 const TX={
   ar:{
     title:'إعدادات الحساب',tabProf:'تخصيص',tabSec:'الأمان',
-    nickL:'الاسم الظاهر',nickPh:'مثال: ProGamer',nickHint:'يظهر في حسابك ولوحة المتصدرين (2–20 حرفاً).',
+    nickL:'الاسم الظاهر',nickPh:'مثال: ProGamer',nickHint:'يظهر في حسابك ولوحة المتصدرين (2–20 حرفاً).',nickHintNp:'يظهر في حسابك (2–20 حرفاً).',
     avL:'الصورة الرمزية',colL:'اللون',favL:'القسم المفضل عند فتح المتجر',favAll:'كل الأقسام',
     hideL:'إخفائي من لوحة المتصدرين',hideS:'لن يظهر اسمك للآخرين، وتبقى نقاطك محفوظة.',
     save:'حفظ التغييرات',saving:'جاري الحفظ...',saved:'تم حفظ التخصيص',
@@ -38,7 +38,7 @@ const TX={
   },
   en:{
     title:'Account settings',tabProf:'Customize',tabSec:'Security',
-    nickL:'Display name',nickPh:'e.g. ProGamer',nickHint:'Shown on your account and the leaderboard (2–20 characters).',
+    nickL:'Display name',nickPh:'e.g. ProGamer',nickHint:'Shown on your account and the leaderboard (2–20 characters).',nickHintNp:'Shown on your account (2–20 characters).',
     avL:'Avatar',colL:'Colour',favL:'Favourite category when opening the shop',favAll:'All categories',
     hideL:'Hide me from the leaderboard',hideS:'Your name will not be shown to others; your points stay safe.',
     save:'Save changes',saving:'Saving...',saved:'Customization saved',
@@ -93,7 +93,7 @@ window.acctApplyProfile=function(){
 window.acctApplyTexts=function(){
   const x=tx();
   setText('accTitle',x.title);setText('accTabProf',x.tabProf);setText('accTabSec',x.tabSec);
-  setText('accNickL',x.nickL);setText('accNickHint',x.nickHint);setText('accAvL',x.avL);setText('accColL',x.colL);
+  setText('accNickL',x.nickL);setText('accNickHint',document.documentElement.classList.contains('pts-off')?x.nickHintNp:x.nickHint);setText('accAvL',x.avL);setText('accColL',x.colL);
   setText('accFavL',x.favL);setText('accHideL',x.hideL);setText('accHideS',x.hideS);setText('accSaveProf',x.save);
   setText('accPwTitle',x.pwTitle);setText('accPwBtn',x.pwBtn);
   setText('accAlertT',x.alertT);setText('accAlertS',x.alertS);setText('accOutT',x.outT);setText('accOutS',x.outS);

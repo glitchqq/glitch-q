@@ -21,10 +21,13 @@
 <link rel="preload" href="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js" as="script">
 <link rel="preload" href="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js" as="script">
 <script>
+/* The owner's "pause the points system" switch hides EVERY points feature. The last known state is applied before the first paint (no flash); the fresh answer below corrects it. */
+(function(){try{if(localStorage.getItem('gq_ptsoff')==='1')document.documentElement.classList.add('pts-off');}catch(e){}})();
 /* The public catalogue is requested from Firestore's REST endpoint right now, while the Firebase SDK is still downloading: the SDK's own first read has to set up
    its connection first, which took seconds on a slow link. script.js uses this answer when it is complete and falls back to the SDK when anything is missing. */
 (function(){try{var B='https://firestore.googleapis.com/v1/projects/glitch-q/databases/(default)/documents/settings/',K='?key=AIzaSyDuMvn6UePhPf7hWIOkuQKOEoDEwogdIso';
-window.__gqS=Promise.all(['categories','products','discount','maintenance','regions'].map(function(n){return fetch(B+n+K,{credentials:'omit'}).then(function(r){return r.status===404?{missing:true}:r.ok?r.json():null;}).catch(function(){return null;});}));}catch(e){}})();
+window.__gqS=Promise.all(['categories','products','discount','maintenance','regions'].map(function(n){return fetch(B+n+K,{credentials:'omit'}).then(function(r){return r.status===404?{missing:true}:r.ok?r.json():null;}).catch(function(){return null;});}));
+window.__gqS.then(function(a){try{var m=a&&a[3];if(!m)return;var off=!!(m.fields&&m.fields.pointsOff&&m.fields.pointsOff.booleanValue===true);document.documentElement.classList.toggle('pts-off',off);localStorage.setItem('gq_ptsoff',off?'1':'0');}catch(e){}});}catch(e){}})();
 </script>
 <link rel="preconnect" href="https://cdnjs.cloudflare.com">
 <meta http-equiv="X-Content-Type-Options" content="nosniff">
@@ -197,7 +200,7 @@ window.__gqS=Promise.all(['categories','products','discount','maintenance','regi
       <div class="av-colors" id="accColors"></div>
       <label class="acc-l" for="accFavCat" id="accFavL">القسم المفضل عند فتح المتجر</label>
       <select id="accFavCat" class="acc-sel"><option value="all">كل الأقسام</option></select>
-      <label class="acc-sw"><span><b id="accHideL">إخفائي من لوحة المتصدرين</b><small id="accHideS">لن يظهر اسمك للآخرين، وتبقى نقاطك محفوظة.</small></span><input type="checkbox" id="accHideLb" class="sw"></label>
+      <label class="acc-sw pts-ui"><span><b id="accHideL">إخفائي من لوحة المتصدرين</b><small id="accHideS">لن يظهر اسمك للآخرين، وتبقى نقاطك محفوظة.</small></span><input type="checkbox" id="accHideLb" class="sw"></label>
       <button type="button" class="btn-p w100 mt8" id="accSaveProf" onclick="acctSaveProfile()">حفظ التغييرات</button>
     </div>
 
@@ -321,7 +324,7 @@ window.__gqS=Promise.all(['categories','products','discount','maintenance','regi
 </div>
 
 <!-- SPIN -->
-<div id="spinModal" class="modal-ov hidden">
+<div id="spinModal" class="modal-ov hidden pts-ui">
   <div class="modal-box">
     <button class="modal-x" onclick="closeM('spinModal')">✕</button>
     <div class="mico"><i class="fa-solid fa-dice"></i></div>
@@ -546,9 +549,9 @@ window.__gqS=Promise.all(['categories','products','discount','maintenance','regi
         </button>
         <div class="u-drop hidden" id="uDrop">
           <a onclick="goPage('profile')"><i class="fa-solid fa-user"></i> <span id="myAccText">حسابي</span></a>
-          <a onclick="goPage('rewards')"><i class="fa-solid fa-star"></i> <span id="myPtsText">نقاطي</span></a>
+          <a class="pts-ui" onclick="goPage('rewards')"><i class="fa-solid fa-star"></i> <span id="myPtsText">نقاطي</span></a>
           <a onclick="openM('trackModal')"><i class="fa-solid fa-truck"></i> <span id="trackOrderText">تتبع طلب</span></a>
-          <a onclick="openM('spinModal')"><i class="fa-solid fa-dice"></i> Lucky Spin</a>
+          <a class="pts-ui" onclick="openM('spinModal')"><i class="fa-solid fa-dice"></i> Lucky Spin</a>
           <div class="drop-div"></div>
           <a onclick="doLogout()"><i class="fa-solid fa-right-from-bracket"></i> <span id="logoutText">خروج</span></a>
         </div>
@@ -560,7 +563,7 @@ window.__gqS=Promise.all(['categories','products','discount','maintenance','regi
       <ul class="nav-ul">
         <li class="on"><a onclick="goPage('home')" id="nav0">الرئيسية</a></li>
         <li><a onclick="goPage('shop')" id="nav1">المتجر</a></li>
-        <li><a onclick="goPage('rewards')" id="nav2">النقاط والمكافآت</a></li>
+        <li class="pts-ui"><a onclick="goPage('rewards')" id="nav2">النقاط والمكافآت</a></li>
         <li><a onclick="goPage('support')" id="nav3">الدعم <span class="nav-live">·</span></a></li>
       </ul>
     </div>
@@ -664,12 +667,12 @@ window.__gqS=Promise.all(['categories','products','discount','maintenance','regi
 
     <section class="sec">
       <div class="b3-grid">
-        <div class="b3-card">
+        <div class="b3-card pts-ui">
           <div class="b3-ttl"><i class="fa-solid fa-trophy"></i> <span id="leadersTitle">أفضل المتصدرين</span></div>
           <div id="lbList" class="lb-list"></div>
           <button onclick="openM('spinModal')" class="btn-o w100 mt8" id="spinForPtsBtn">Lucky Spin للنقاط</button>
         </div>
-        <div class="b3-card">
+        <div class="b3-card pts-ui">
           <div class="b3-ttl-row">
             <span><i class="fa-solid fa-calendar-check"></i> <b id="missionsTitle">مهام يومية</b></span>
             <span class="mission-timer" id="mTimer">23:59:59</span>
@@ -711,7 +714,7 @@ window.__gqS=Promise.all(['categories','products','discount','maintenance','regi
   </div>
 
   <!-- REWARDS -->
-  <div id="pg-rewards" class="page">
+  <div id="pg-rewards" class="page pts-ui">
     <div class="page-hdr"><h1 class="page-ttl" id="rewardsTitle">النقاط والمكافآت</h1></div>
     <div class="rewards-wrap">
       <div class="pts-card">
@@ -779,15 +782,15 @@ window.__gqS=Promise.all(['categories','products','discount','maintenance','regi
       <div class="prof-top">
         <div class="prof-av" id="profAv"><i class="fa-solid fa-user"></i></div>
         <div class="prof-info"><h3 id="profName">مرحباً</h3><span id="profRegBadge" class="prof-reg-badge"></span></div>
-        <div class="prof-pts"><div class="pn" id="profPts">0</div><div class="pl" id="ptsLabel">نقطة</div></div>
+        <div class="prof-pts pts-ui"><div class="pn" id="profPts">0</div><div class="pl" id="ptsLabel">نقطة</div></div>
       </div>
       <div class="prof-acts">
         <button onclick="openM('trackModal')" class="pact"><i class="fa-solid fa-truck"></i><span id="profTrack">تتبع</span></button>
         <button onclick="openM('accountModal')" class="pact" id="profAccBtn"><i class="fa-solid fa-gear"></i><span id="profAcc">الإعدادات</span></button>
         <button onclick="openM('regionModal')" class="pact hidden" id="profRegionBtn"><i class="fa-solid fa-globe"></i><span id="profRegion">الريجن</span></button>
         <button onclick="openM('ratingModal')" class="pact"><i class="fa-solid fa-star"></i><span id="profRate">تقييم</span></button>
-        <button onclick="openM('spinModal')" class="pact"><i class="fa-solid fa-dice"></i><span>Spin</span></button>
-        <button onclick="goPage('rewards')" class="pact"><i class="fa-solid fa-crown"></i><span id="profRewards">مكافآت</span></button>
+        <button onclick="openM('spinModal')" class="pact pts-ui"><i class="fa-solid fa-dice"></i><span>Spin</span></button>
+        <button onclick="goPage('rewards')" class="pact pts-ui"><i class="fa-solid fa-crown"></i><span id="profRewards">مكافآت</span></button>
       </div>
       <div class="prof-hist-ttl" id="profHistTitle">آخر طلباتك</div>
       <div id="profHistList"></div>
@@ -891,7 +894,7 @@ window.__gqS=Promise.all(['categories','products','discount','maintenance','regi
 <nav class="tabbar" id="tabbar" aria-label="Main">
   <button class="on" data-pg="home" onclick="goPage('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span id="tb0">الرئيسية</span></button>
   <button data-pg="shop" onclick="goPage('shop')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14l-1 13H6z"/><path d="M9 7V5a3 3 0 0 1 6 0v2"/></svg><span id="tb1">المتجر</span></button>
-  <button data-pg="rewards" onclick="goPage('rewards')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg><span id="tb2">النقاط</span></button>
+  <button class="pts-ui" data-pg="rewards" onclick="goPage('rewards')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg><span id="tb2">النقاط</span></button>
   <button data-pg="support" onclick="goPage('support')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13v-1a8 8 0 0 1 16 0v1"/><rect x="3" y="13" width="4" height="6" rx="1"/><rect x="17" y="13" width="4" height="6" rx="1"/><path d="M19 19v1a2 2 0 0 1-2 2h-4"/></svg><span id="tb3">الدعم</span></button>
   <button data-pg="profile" onclick="goPage('profile')"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span id="tb4">حسابي</span></button>
 </nav>

@@ -75,7 +75,7 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (url.includes('service_accounts/v1/jwk')) return J({ keys: [jwk] }, 200, { 'cache-control': 'public, max-age=3600' });
   if (url.includes('oauth2.googleapis.com/token')) return J({ access_token: 'tok' });
-  if (url.includes('sendOobCode')) { const rt = JSON.parse(init.body).requestType; if (fs.failOob) return J({ error: { message: 'no' } }, 400); return J({ oobLink: 'https://glitch-q.firebaseapp.com/__/auth/action?mode=' + (rt === 'VERIFY_EMAIL' ? 'verifyEmail' : 'resetPassword') + '&oobCode=abc' }); }
+  if (url.includes('sendOobCode')) { const rb = JSON.parse(init.body); const rt = rb.requestType; if (!rb.returnOobLink && !fs.failOobOwn) fs.oobOwn = (fs.oobOwn || 0) + 1; if (!rb.returnOobLink && fs.failOobOwn) return J({ error: { message: 'no' } }, 400); if (fs.oobNotFound) return J({ error: { message: 'EMAIL_NOT_FOUND' } }, 400); if (fs.failOob) return J({ error: { message: 'no' } }, 400); return J({ oobLink: 'https://glitch-q.firebaseapp.com/__/auth/action?mode=' + (rt === 'VERIFY_EMAIL' ? 'verifyEmail' : 'resetPassword') + '&oobCode=abc' }); }
   if (url.includes('accounts:batchGet')) {
     if (fs.failAuthList) return J({ error: { message: fs.failAuthList } }, 403);
     const q = new URL(url).searchParams, max = Math.min(Number(q.get('maxResults')) || 100, fs.authPage || 1000), from = Number(q.get('nextPageToken')) || 0, all = fs.authUsers || [];
@@ -199,7 +199,7 @@ function seed() {
 
 /* ───────── access control basics ───────── */
 seed();
-let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v19', s === 200 && j.ok && j.v === 19, JSON.stringify(j));
+let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v20', s === 200 && j.ok && j.v === 20, JSON.stringify(j));
 [s] = await call('/health', null, { method: 'GET', origin: 'https://evil.example' }); ck('foreign Origin → 403', s === 403);
 [s] = await call('/health', null, { method: 'GET', origin: 'https://glitchqq.github.io.evil.com' }); ck('lookalike Origin (prefix attack) → 403', s === 403, s);
 [s] = await call('/health', null, { method: 'GET', origin: '' }); ck('no Origin → 403', s === 403, s);
@@ -559,7 +559,7 @@ seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'OFFX', type: 'fixe
 seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'FULL', type: 'fixed', value: 300, active: true, featured: true, maxUses: 2, usedCount: 2 }] });
 [s, j] = await call('/offer', null, { method: 'GET' }); ck('offer: featured but fully used → ok:false', j.ok === false, JSON.stringify(j));
 { const ip = '9.9.9.9'; let last = 0; for (let i = 0; i < 70; i++) [last] = await call('/offer', null, { method: 'GET', ip }); ck('offer: per-IP rate limit', last === 429, last); }
-[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v19', j.v === 19, JSON.stringify(j));
+[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v20', j.v === 20, JSON.stringify(j));
 
 /* ───────── reset-password limiter, maintenance/ticker ───────── */
 seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { text: 'hello' });
@@ -598,6 +598,21 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   const big = JSON.stringify({ email: 'a@b.co', pad: 'x'.repeat(200000) });
   [rs] = await raw('/reset-password', big, '20.0.2.1'); ck('reset-password: oversized body rejected (400) instead of being parsed', rs === 400, rs);
   [rs] = await raw('/account/revoke-sessions', JSON.stringify({ idToken: 'x', pad: 'x'.repeat(200000) }), '20.0.2.2'); ck('revoke-sessions: oversized body rejected (400)', rs === 400, rs);
+  /* durable caps on the "new login" alert (the 5-minute spacing alone lives in one isolate's memory) */
+  { seed(); fs.brevo = []; put('users/ala', { points: 5, prefs: { loginAlerts: true } });
+    const tk = await mk({ sub: 'ala', email: 'ala@example.com', email_verified: true }); let sent = 0;
+    for (let i = 0; i < 6; i++) { _skew += 301000; const [, jj] = await call('/account/login-alert', { idToken: tk }); if (jj.sent === true) sent++; }
+    ck('login-alert: one account gets at most 3 alert mails a day however often it calls (6 calls → 3 mails)', sent === 3 && fs.brevo.length === 3, JSON.stringify([sent, fs.brevo.length]));
+    for (let i = 0; i < 45; i++) { put('users/alx' + i, { points: 5, prefs: { loginAlerts: true } }); }
+    fs.brevo = []; let n2 = 0;
+    for (let i = 0; i < 45; i++) { const [, jj] = await call('/account/login-alert', { idToken: await mk({ sub: 'alx' + i, email: 'alx' + i + '@example.com', email_verified: true }) }); if (jj.sent === true) n2++; }
+    ck('login-alert: the whole store sends at most 40 alert mails a day (the shared mail quota also carries the order codes)', n2 <= 37 && fs.brevo.length === n2 && n2 >= 30, JSON.stringify([n2, fs.brevo.length])); }
+  /* IPv6: a customer owns a whole /64, so rotating addresses inside it must not dodge a per-network limit */
+  { let last = 0; for (let i = 0; i < 21; i++) { [last] = await call('/account/claim-email', {}, { ip: '2001:db8:aa:bb:' + (i + 1).toString(16) + '::' + (i + 7).toString(16) }); }
+    ck('ipv6: 21 requests from 21 different addresses of ONE /64 hit the per-network limit (429)', last === 429, last);
+    let other = 0; for (let i = 0; i < 21; i++) { [other] = await call('/account/claim-email', {}, { ip: '2001:db8:cc:' + (i + 1).toString(16) + '::1' }); }
+    ck('ipv6: 21 requests from 21 different /64 networks are NOT lumped together', other !== 429, other);
+    const [v4] = await call('/account/claim-email', {}, { ip: '203.0.113.9' }); ck('ipv4: unchanged', v4 !== 429, v4); }
   [rs] = await raw('/account/login-alert', JSON.stringify({ idToken: 'x', pad: 'x'.repeat(200000) }), '20.0.2.3'); ck('login-alert: oversized body rejected (400)', rs === 400, rs);
   [rs] = await raw('/account/login-alert', JSON.stringify({ idToken: await mk({ email_verified: true }) }), '20.0.2.4'); ck('login-alert: a normal token body is still accepted by the size cap', rs === 200 || rs === 500 || rs === 502, rs);
 }
@@ -639,7 +654,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   /* ── account verification mail + phone layout guarantees ── */
   ck('mail verify: link is in the button, the fallback and the text version', (verify.match(/href="https:\/\/glitchqq\.github\.io\/glitch-q\/reset\.html\?mode=verifyEmail&amp;oobCode=abc123"/g) || []).length === 2 && T.buildVerifyText(vlink, 'Ali').includes(vlink));
   ck('mail verify: Arabic copy — activate button, what happens next, "not you? ignore", never-ask-for-password promise', /تفعيل الحساب/.test(verify) && /ماذا بعد الضغط/.test(verify) && /لم تنشئ حساباً/.test(verify) && /لن نطلب منك كلمة المرور أبداً/.test(verify));
-  ck('mail verify: the first name is escaped (no live markup)', !/<script>x/.test(verify) && /&lt;script&gt;x&lt;\/script&gt;Ali/.test(verify));
+  ck('mail verify: the first name carries no markup at all (letters only: "<script>x</script>Ali" becomes plain words)', !/<script/.test(verify) && !/&lt;script/.test(verify) && /script x script Ali/.test(verify));
   ck('mail verify: a refused name is not printed in the greeting (falls back to the plain greeting)', !/كسمك/.test(T.buildVerifyEmail(vlink, 'كسمك')) && !/fuck/i.test(T.buildVerifyEmail(vlink, 'fuck')) && !/أهلاً/.test(T.buildVerifyEmail(vlink, 'fuck')), 'greeting');
   ck('mail verify: a normal name that merely resembles a refused word is still greeted', /Monique/.test(T.buildVerifyEmail(vlink, 'Monique')));
   ck('mail verify: works without a name too', /فعّل حسابك/.test(T.buildVerifyEmail(vlink, '')) && !/أهلاً/.test(T.buildVerifyEmail(vlink, '')));
@@ -872,17 +887,20 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
 {
   seed(); fs.brevo = [];
   const log = () => (get('mail_log/recent') || { items: [] }).items;
+  fs.oobOwn = 0;
   fs.failBrevo = true; fs.failBrevoStatus = 401; fs.failBrevoMsg = 'Key not found';
   await call('/reset-password', { email: 'x1@x.com' });
   fs.failBrevo = false; fs.failBrevoStatus = 0; fs.failBrevoMsg = '';
-  ck('reset: a Brevo refusal is written to the mail log (with Brevo\'s own reason and a masked address)', log().length >= 1 && log()[0].k === 'reset' && log()[0].ok === false && log()[0].s === 401 && /Key not found/.test(log()[0].e) && !/x1@x\.com/.test(JSON.stringify(log()[0])), JSON.stringify(log()[0]));
+  const refusal = log().find(x => x.k === 'reset' && x.ok === false);
+  ck('reset: a Brevo refusal is written to the mail log (with Brevo\'s own reason and a masked address)', !!refusal && refusal.s === 401 && /Key not found/.test(refusal.e) && !/x1@x\.com/.test(JSON.stringify(log())), JSON.stringify(log()));
+  ck('reset: …and the customer still gets a link — Firebase sends its own mail when the branded one is refused (logged as such)', log()[0] && log()[0].ok === true && /Firebase instead/.test(log()[0].e) && fs.oobOwn === 1, JSON.stringify([log()[0], fs.oobOwn]));
   seed(); fs.brevo = [];
   await call('/reset-password', { email: 'x2@x.com' });
   ck('reset: a delivered mail is logged as ok', log().length >= 1 && log()[0].k === 'reset' && log()[0].ok === true, JSON.stringify(log()));
   seed();
   let [st, jj] = await call('/admin/diag', { idToken: await tok('u1'), action: 'run' }); ck('system check: an ordinary customer is refused', st === 403);
   [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' });
-  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 19 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
+  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 20 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
   ck('system check: warns that the sender is a free mailbox (Gmail) — the usual reason mail lands in spam', jj.brevo.sender.freeMailbox === true);
   fs.brevoSenders = []; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' }); fs.brevoSenders = null;
   ck('system check: a sender Brevo does not know is reported', st === 200 && jj.brevo.sender.found === false);
@@ -890,6 +908,29 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   ck('system check: the test mail goes to the OWNER only and its result is returned', st === 200 && jj.ok === true && fs.brevo.length === 1 && fs.brevo[0].to[0].email === 'kadirom7k777@gmail.com' && jj.to.includes('***'), JSON.stringify(jj));
   fs.failBrevo = true; fs.failBrevoStatus = 400; fs.failBrevoMsg = 'Sender not valid'; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'mailtest' }); fs.failBrevo = false; fs.failBrevoStatus = 0;
   ck('system check: a refused test mail returns Brevo\'s reason so the owner can fix it', st === 200 && jj.ok === false && /Sender not valid/.test(jj.detail), JSON.stringify(jj));
+
+  /* — password reset robustness: our own failures never use up the allowance, the customer always gets some link, the owner can run the real chain — */
+  seed(); fs.brevo = []; fs.failOob = true; const fb5 = [];
+  for (let i = 0; i < 5; i++) fb5.push((await call('/reset-password', { email: 'burn@x.com' }, { ip: '30.0.0.' + (i + 1) }))[1]);
+  fs.failOob = false;
+  ck('reset: when Firebase fails on our side the browser is told to fall back, with the same answer for any address', fb5.every(v => v.ok === true && v.fallback === true), JSON.stringify(fb5));
+  await call('/reset-password', { email: 'burn@x.com' }, { ip: '30.0.0.9' });
+  ck('reset: …and those failed attempts did NOT use up the 3-per-hour allowance (the next real try is mailed)', fs.brevo.length === 1, fs.brevo.length);
+  fs.oobNotFound = true; fs.brevo = []; let ghost; [, ghost] = await call('/reset-password', { email: 'ghost@x.com' }, { ip: '30.0.1.1' }); fs.oobNotFound = false;
+  ck('reset: an address with no account gets the plain neutral answer (no "fallback" hint, no mail) — nothing is revealed', ghost.ok === true && ghost.fallback === undefined && fs.brevo.length === 0, JSON.stringify(ghost));
+  seed(); fs.brevo = []; fs.oobOwn = 0; await call('/reset-password', { email: 'q1@x.com' }, { ip: '30.0.2.1' }); await call('/reset-password', { email: 'q2@x.com' }, { ip: '30.0.2.2' });
+  fs.rateLog = (get('mail_log/recent') || { items: [] }).items;
+  ck('reset: a normal request still sends exactly one branded mail and no Firebase fallback mail', fs.brevo.length === 2 && fs.oobOwn === 0, JSON.stringify([fs.brevo.length, fs.oobOwn]));
+  for (let i = 0; i < 4; i++) { await call('/reset-password', { email: 'cap@x.com' }, { ip: '30.0.3.' + (i + 1) }); _bump(); }   // _bump: past the 2-minute in-memory spacing, so only the durable hourly cap decides
+  ck('reset: the hourly cap per address still holds for real requests (3 mails from 4 tries) and the drop is written to the mail log', fs.brevo.length === 5 && (get('mail_log/recent').items || []).some(x => x.k === 'reset' && /limit/.test(x.e)), fs.brevo.length);
+
+  fs.brevo = []; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'resettest' });
+  ck('system check: the real-reset test mails the OWNER with a real link and reports every step', st === 200 && jj.ok === true && jj.steps.token === true && jj.steps.firebase.ok === true && jj.steps.brevo.ok === true && fs.brevo.length === 1 && fs.brevo[0].to[0].email === 'kadirom7k777@gmail.com' && /oobCode=/.test(fs.brevo[0].htmlContent), JSON.stringify(jj));
+  fs.failOob = true; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'resettest' }); fs.failOob = false;
+  ck('system check: the real-reset test names the failing step (Firebase)', st === 200 && jj.ok === false && jj.failedAt === 'firebase' && jj.steps.firebase.ok === false, JSON.stringify(jj));
+  fs.failBrevo = true; fs.failBrevoStatus = 403; fs.failBrevoMsg = 'unrecognised IP'; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'resettest' }); fs.failBrevo = false; fs.failBrevoStatus = 0; fs.failBrevoMsg = '';
+  ck('system check: …and the failing step (mail provider) with its reason', st === 200 && jj.ok === false && jj.failedAt === 'brevo' && /unrecognised IP/.test(jj.steps.brevo.why), JSON.stringify(jj));
+  [st] = await call('/admin/diag', { idToken: await mk({ sub: 'u1', email: 'u1@gmail.com' }), action: 'resettest' }); ck('system check: the real-reset test is owner-only', st === 403, st);
   [st] = await call('/admin/diag', { idToken: await adm(), action: 'nope' }); ck('system check: unknown action → 400', st === 400);
 }
 
@@ -1274,22 +1315,40 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   put('users/u9', { points: 5, uid_short: 'ABCDEF123456' });
   put('settings/maintenance', { active: false, pointsOff: true }); _bump();
   const u1 = () => get('users/u1');
-  [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('points paused: the daily streak gives nothing', s === 200 && j.ok === false && j.reason === 'paused' && u1().points === 5 && !u1().streak, JSON.stringify([s, j, u1().points]));
-  [s, j] = await call('/account/spin', { idToken: await tok('u1') }); ck('points paused: the wheel does not spin and does not start its 24-hour wait', j.ok === false && j.reason === 'paused' && !u1().lastSpinAt && u1().points === 5, JSON.stringify([j, u1().lastSpinAt]));
+  [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('points paused: the check-in is COUNTED but held for review (balance untouched, streak runs, no amounts in the answer)', s === 200 && j.ok === true && j.paused === true && j.bonus === undefined && j.points === undefined && u1().points === 5 && u1().streak === 1 && u1().pendPts === 1 && !u1().rewardPool && u1().pendLog.length === 1 && u1().pendLog[0].k === 'streak', JSON.stringify([s, j, u1()]));
+  [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('points paused: a second check-in the same day is refused and adds nothing', j.ok === false && j.reason === 'done' && u1().pendPts === 1, JSON.stringify([j, u1().pendPts]));
+  [s, j] = await call('/account/spin', { idToken: await tok('u1') }); ck('points paused: a wheel spin (only reachable by calling the API: the page hides it) is counted for review and starts its 24-hour wait', j.ok === true && j.paused === true && j.pts === undefined && u1().lastSpinAt > 0 && u1().points === 5 && u1().pendPts === 3 && u1().pendLog.length === 2, JSON.stringify([j, u1().pendPts]));
+  [s, j] = await call('/account/spin', { idToken: await tok('u1') }); ck('points paused: the second spin inside 24 hours waits as usual', j.ok === false && j.reason === 'wait', JSON.stringify(j));
+  [s, j] = await call('/leaderboard', null, { method: 'GET' }); ck('points paused: the public leaderboard is empty (it is made of points)', s === 200 && j.ok === true && Array.isArray(j.top) && j.top.length === 0 && j.paused === true, JSON.stringify([s, j]));
   const claims0 = [...fs.docs.keys()].filter(k => k.startsWith('reward_claims/')).length;
   put('users/u1', { ...u1(), points: 99999, rewardPool: 9999999 });
   [s, j] = await call('/account/redeem', { idToken: await tok('u1'), id: 'any' }); ck('points paused: nothing can be redeemed even with a huge balance, and no claim is created', j.ok === false && j.reason === 'paused' && u1().points === 99999 && [...fs.docs.keys()].filter(k => k.startsWith('reward_claims/')).length === claims0, JSON.stringify(j));
   [s, j] = await call('/account/rewards', { idToken: await tok('u1') }); ck('points paused: the rewards page still loads the balance and says it is paused', s === 200 && j.ok === true && j.paused === true && j.points === 99999, JSON.stringify([s, j.paused, j.points]));
   [s, j] = await call('/account/referral', { idToken: await tok('u1'), ref: 'ABCDEF123456' }); ck('points paused: an invitation link is still recorded (the bonus is only paid by a later order, never during the pause)', j.ok === true && u1().referredBy === 'u9', JSON.stringify(j));
-  put('settings/maintenance', { active: false, pointsOff: false }); _bump(); put('users/u1', { ...u1(), points: 5, rewardPool: 0 });
+  /* the owner reopens the system: the first look at the rewards page credits what was held for review */
+  put('users/u1', { ...u1(), points: 5, rewardPool: 0, notifications: [] });
+  put('settings/maintenance', { active: false, pointsOff: false }); _bump();
+  [s, j] = await call('/account/rewards', { idToken: await tok('u1') }); ck('points resumed: what was held for review (1 + 2) is credited on the first look, the bucket is emptied, and the customer is told', j.ok === true && j.paused === false && j.points === 8 && u1().points === 8 && !u1().pendPts && !u1().pendPool && u1().pendLog.length === 0 && (u1().notifications || []).some(n => /اعتماد/.test(n.title) && /3/.test(n.msg)), JSON.stringify([j.points, u1()]));
+  [s, j] = await call('/account/rewards', { idToken: await tok('u1') }); ck('points resumed: a second look credits nothing more', j.points === 8 && u1().points === 8, j.points);
+  put('users/u1', { ...u1(), points: 5, rewardPool: 0, lastLogin: '2020-01-01' });
   [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('points resumed: the streak works again', j.ok === true && u1().points > 5, JSON.stringify(j));
+  /* the panel's "credit everything now" call: owner only, refused while paused, 12 customers per call, repeated until nothing is left */
+  for (let i = 0; i < 14; i++) put('users/pq' + i, { points: 10, rewardPool: 0, pendPts: 2 + i, pendPool: 0, pendLog: [{ k: 'streak', pts: 2 + i, at: 1 }] });
+  [s, j] = await call('/admin/points-settle', { idToken: await tok('u1') }); ck('settle-all: an ordinary customer is refused', s === 403, s);
+  put('settings/maintenance', { active: false, pointsOff: true }); _bump();
+  [s, j] = await call('/admin/points-settle', { idToken: await adm() }); ck('settle-all: refused while the system is paused', j.ok === false && j.reason === 'paused' && get('users/pq0').points === 10, JSON.stringify(j));
+  put('settings/maintenance', { active: false, pointsOff: false }); _bump();
+  [s, j] = await call('/admin/points-settle', { idToken: await adm() }); ck('settle-all: first call credits 12 customers and says there is more', j.ok === true && j.settled === 12 && j.more === true, JSON.stringify(j));
+  [s, j] = await call('/admin/points-settle', { idToken: await adm() }); ck('settle-all: second call finishes the rest', j.ok === true && j.settled === 2 && j.more === false, JSON.stringify(j));
+  ck('settle-all: balances are credited exactly (10 + held) and the buckets are empty', [...Array(14).keys()].every(i => get('users/pq' + i).points === 12 + i && !get('users/pq' + i).pendPts && get('users/pq' + i).pendLog.length === 0), JSON.stringify(get('users/pq13')));
+  [s, j] = await call('/admin/points-settle', { idToken: await adm() }); ck('settle-all: nothing left to do', j.ok === true && j.settled === 0 && j.more === false, JSON.stringify(j));
   fs.docs.delete('settings/maintenance'); _bump(); put('users/u1', { ...u1(), lastLogin: '2020-01-01' });
   [s, j] = await call('/account/streak', { idToken: await tok('u1') }); ck('points: with no maintenance document at all the system is ON (default)', j.ok === true, JSON.stringify(j));
   /* fail closed: if the switch cannot be read the points stay stopped */
   { put('users/u1', { ...u1(), lastLogin: '2020-01-01', points: 5 }); _bump();
     const real = globalThis.fetch; globalThis.fetch = async (u, ...a) => String(u).includes('/documents/settings/maintenance') ? new Response('{"error":"boom"}', { status: 500 }) : real(u, ...a);
     try { [s, j] = await call('/account/streak', { idToken: await tok('u1') }); } finally { globalThis.fetch = real; }
-    ck('points: if the pause switch cannot be read the system fails CLOSED (nothing is granted)', j.ok === false && j.reason === 'paused' && u1().points === 5, JSON.stringify([s, j, u1().points])); }
+    ck('points: if the pause switch cannot be read the system fails CLOSED (nothing is credited, it is held for review)', j.ok === true && j.paused === true && u1().points === 5 && u1().pendPts >= 1, JSON.stringify([s, j, u1().points, u1().pendPts])); }
 }
 
 /* ───────── round 8: hostile-input sweep over EVERY route ─────────
@@ -1992,7 +2051,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   const adm = () => mk({ sub: 'adm', email: 'kadirom7k777@gmail.com', email_verified: true, firebase: { sign_in_provider: 'google.com' } });
   const ai = (extra = {}) => call('/admin/ai/draft', { kind: 'newsletter', brief: 'نشرة عن عرض نهاية الأسبوع على بطاقات 20€ و50€', ...extra });
   const dkey = () => 'rate_limits/ai_' + dzDayT();
-  const dzDayT = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const dzDayT = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now()));   // the suite's skewed clock, like the Worker's
   let s, j;
   const GOOD = 'SUBJECT: عرض نهاية الأسبوع\nPREVIEW: لا تفوّتها\nBUTTON: تسوّق الآن\nBODY:\nمرحباً يا جيمر!\n\n## العرض\n- بطاقة 20€ بسعر خاص\n- بطاقة 50€ بسعر خاص\n\nللتفاصيل زر موقعنا.';
   let calls = [];

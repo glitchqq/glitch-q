@@ -146,7 +146,7 @@ async function loadEconomy(){
   const [e]=await Promise.all([ensureEcon(true),ensureProds()]);
   ecoFill(e);ecoRenderCosts();ecoRenderRewards(e.rewards);ecoRenderAudit(e);ecoRenderFree(e);
   document.getElementById('ecoMsg').textContent='';
-  ecoLoadLedger();ecoLoadClaims();
+  ecoLoadLedger();ecoLoadClaims();ecoLoadPending();
   retLoad();
   ecoProbeRules().then(res=>{
     const bad=res.filter(x=>x.open===true);
@@ -248,6 +248,7 @@ async function renderInsights(orders,users){
   try{
     const c=await db.collection('reward_claims').where('status','==','pending').limit(50).get();
     const b=document.getElementById('sbClaimBadge');if(b){b.textContent=c.size;b.style.display=c.size?'':'none';}
+    try{attnSet('claims',c.size);}catch(_){}
     if(c.size)box.insertAdjacentHTML('afterbegin',`<button class="ins-it warn" onclick="switchTab('economy')"><i class="fa-solid fa-gift"></i><span><b>${c.size}</b> مكافأة استبدلها زبائن وتنتظر التسليم</span></button>`);
   }catch(_){}
   ecoProbeRules().then(res=>{const bad=res.filter(x=>x.open===true);if(bad.length)box.insertAdjacentHTML('afterbegin',`<button class="ins-it err" onclick="switchTab('economy')"><i class="fa-solid fa-lock-open"></i><span><b>قاعدة البيانات مفتوحة للقراءة العامة:</b> ${bad.map(x=>esc(x.label)).join('، ')} — انشر قواعد Firestore المقترحة (SECURITY.md)</span></button>`);});
@@ -277,7 +278,7 @@ let lnData=null,lnBacked=false,lnRunning=false;
 /* the fields that make a customer "brand new" again (name, e-mail, nick, avatar, region, favourites, referredBy… stay) */
 function launchUserFields(pts,clearNotifs){
   const f={points:pts,rewardPool:0,orders:0,totalSpend:0,redeemed:0,referrals:0,refRewarded:false,
-    streak:0,lastLogin:null,spins:0,lastSpinAt:0,gifts:0,shares:0,claimedMilestones:[],badges:['newcomer']};
+    streak:0,lastLogin:null,spins:0,lastSpinAt:0,gifts:0,shares:0,claimedMilestones:[],badges:['newcomer'],pendPts:0,pendPool:0,pendRefPts:0,pendLog:[]};   /* the "under review" bucket is zeroed with everything else */
   if(clearNotifs)f.notifications=[];
   return f;
 }
@@ -601,7 +602,7 @@ async function retRun(dry){
 async function nlClean(){
   const b=document.getElementById('nlCleanBtn');if(b)b.disabled=true;
   const r=await nlPost('clean');if(b)b.disabled=false;
-  if(!r.ok){aToast(r.error||'تعذّر التنظيف (تأكد من نشر Worker v19)','err');return;}
+  if(!r.ok){aToast(r.error||'تعذّر التنظيف (تأكد من نشر Worker v20)','err');return;}
   aToast(r.removed?`تم حذف ${r.removed} تكرار — الباقي ${r.after} مشترك`:'لا يوجد تكرار — القائمة نظيفة','ok');
   if(typeof loadNewsletter==='function')loadNewsletter();
 }
@@ -612,7 +613,7 @@ function dgRow(kind,title,fix){const ic=kind==='ok'?'circle-check':kind==='warn'
 function dgAgo(ms){if(!ms)return '—';const m=Math.round((Date.now()-ms)/60000);if(m<1)return 'الآن';if(m<60)return 'قبل '+m+' دقيقة';const h=Math.round(m/60);if(h<48)return 'قبل '+h+' ساعة';return 'قبل '+Math.round(h/24)+' يوماً';}
 function diagHtml(d){
   const rows=[];
-  rows.push(d.v>=19?dgRow('ok','نسخة الـWorker المنشورة: v'+esc(d.v)):dgRow('bad','نسخة الـWorker قديمة (v'+esc(d.v)+')','الصق ملف worker.js الجديد في Cloudflare ثم Deploy.'));
+  rows.push(d.v>=20?dgRow('ok','نسخة الـWorker المنشورة: v'+esc(d.v)):dgRow('bad','نسخة الـWorker قديمة (v'+esc(d.v)+')','الصق ملف worker.js الجديد في Cloudflare ثم Deploy.'));
   const b=d.brevo||{};
   if(!d.secrets.brevo||b.why==='no_key')rows.push(dgRow('bad','مفتاح Brevo غير موجود في الـWorker','Cloudflare ← Workers ← glitchq-proxy ← Settings ← Variables and Secrets ← أضف BREVO_API_KEY (Secret). بدونه لا يُرسل أي إيميل: لا كود ولا إعادة تعيين ولا فاتورة.'));
   else if(!b.ok)rows.push(dgRow('bad','Brevo رفض المفتاح (رمز '+esc(b.status)+')','المفتاح خاطئ أو ملغى. أنشئ مفتاحاً جديداً: Brevo ← SMTP & API ← API Keys، وضعه في BREVO_API_KEY.'));
@@ -662,6 +663,73 @@ async function diagMail(){
   diagRun();
 }
 
+/* the REAL «forgot password» chain (Google permission → Firebase link → branded mail) sent to the owner's own address; says which step fails */
+async function diagReset(){
+  const b=document.getElementById('diagReset');if(b)b.disabled=true;
+  const r=await adminWk('/admin/diag',{action:'resettest'});if(b)b.disabled=false;
+  const d=r.data||{};
+  if(r.status===429){aToast('انتظر 10 دقائق قبل تجربة أخرى','warn');return;}
+  if(r.status===404||d.error==='Unknown action'){aToast('الـWorker المنشور أقدم من هذا الاختبار — الصق أحدث worker.js','err',9000);return;}
+  if(d.ok)aToast('نجحت السلسلة كلها وأُرسل إيميل إعادة تعيين حقيقي إلى '+(d.to||'بريدك')+' — افتحه (وتفقّد «غير المرغوبة»)','ok',10000);
+  else{
+    const st=d.steps||{};
+    const why={token:'الـWorker لا يحصل على إذن Google: تحقق من السر FIREBASE_SERVICE_ACCOUNT في Cloudflare',
+      firebase:'Firebase رفض إنشاء الرابط ('+((st.firebase&&st.firebase.why)||'؟')+'): تأكد من صلاحيات حساب الخدمة (Firebase Authentication Admin)',
+      brevo:'Brevo رفض الإرسال ('+((st.brevo&&(st.brevo.status+' '+st.brevo.why))||'؟')+')'}[d.failedAt]||('رمز '+r.status);
+    aToast('فشلت السلسلة عند: '+why,'err',14000);
+  }
+  diagRun();
+}
+
+
+/* ══ POINTS UNDER REVIEW ══
+   While the points system is paused, what customers earn is held in users/{uid}.pend* (worker.js pendFields / admin.js pendMerge).
+   Here the owner reads it, cancels a doubtful one, or credits everything at once (the Worker also credits each customer on his next visit). */
+const PEND_KIND={streak:'تسجيل يومي',spin:'عجلة',order:'طلب مُسلَّم',ref:'دعوة صديق'};
+let pendRows=[];
+async function ecoLoadPending(){
+  const box=document.getElementById('ecoPend'),cnt=document.getElementById('ecoPendCount'),btn=document.getElementById('ecoPendSettle'),msg=document.getElementById('ecoPendMsg');if(!box)return;
+  let paused=false;try{const m=await db.collection('settings').doc('maintenance').get();paused=m.exists&&m.data().pointsOff===true;}catch(_){}
+  try{
+    const snap=await db.collection('users').where('pendPts','>',0).limit(100).get();
+    pendRows=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.pendPts||0)-(a.pendPts||0));
+  }catch(e){box.innerHTML='<div class="adm-card" style="border-color:var(--red)">تعذّرت قراءة النقاط المعلّقة: '+esc(errCode(e))+'</div>';return;}
+  const total=pendRows.reduce((s,r)=>s+(Number(r.pendPts)||0),0);
+  if(cnt){cnt.textContent=pendRows.length;cnt.style.display=pendRows.length?'':'none';}
+  if(btn){btn.disabled=!pendRows.length||paused;btn.title=paused?'أعد تشغيل نظام النقاط أولاً':'';}
+  if(msg)msg.textContent=pendRows.length?(paused?'النظام متوقف الآن: سيُعتمد المعلّق عند إعادة التشغيل.':'النظام يعمل: اضغط لاعتماد المعلّق فوراً، أو سيُعتمد لكل زبون عند زيارته.'):'';
+  if(!pendRows.length){box.innerHTML='<div class="adm-card" style="color:var(--mid)">لا توجد نقاط قيد المراجعة'+(paused?' حتى الآن.':'.')+'</div>';return;}
+  const when=t=>{try{return new Date(t).toLocaleDateString('ar',{day:'numeric',month:'short'});}catch(_){return '';}};
+  box.innerHTML=`<div class="adm-card" style="border-color:rgba(255,190,70,.4)"><b>${total.toLocaleString('en-US')}</b> نقطة قيد المراجعة عند <b>${pendRows.length}</b> زبون</div>`+pendRows.map(r=>{
+    const log=(Array.isArray(r.pendLog)?r.pendLog:[]).slice(-6).reverse().map(x=>`${esc(PEND_KIND[x.k]||x.k)} +${Number(x.pts)||0} <span style="opacity:.6">(${esc(when(x.at))})</span>`).join(' · ');
+    return `<div class="adm-card"><div class="adm-card-title">${esc(r.name||((r.firstName||'')+' '+(r.lastName||'')).trim()||'—')} <span style="opacity:.7;font-weight:400">${esc(r.email||'')}</span></div>
+      <div class="adm-card-sub">قيد المراجعة: <b>${(Number(r.pendPts)||0).toLocaleString('en-US')}</b> نقطة · رصيده الحالي ${(Number(r.points)||0).toLocaleString('en-US')}</div>
+      <div class="adm-card-sub" style="margin-top:4px">${log||'—'}</div>
+      <div style="margin-top:8px"><button class="btn btn-o btn-sm" data-void="${esc(r.id)}" onclick="ecoPendVoid(this.dataset.void)"><i class="fa-solid fa-ban"></i> إلغاء نقاطه المعلّقة</button></div></div>`;}).join('');
+}
+async function ecoPendVoid(uid){
+  const r=pendRows.find(x=>x.id===uid);if(!r)return;
+  if(!confirm('إلغاء '+(Number(r.pendPts)||0)+' نقطة قيد المراجعة لهذا الزبون؟ لن تُضاف لرصيده ولا يمكن التراجع.'))return;
+  try{await db.collection('users').doc(uid).update({pendPts:0,pendPool:0,pendRefPts:0,pendLog:[]});aToast('أُلغيت النقاط المعلّقة','ok');}
+  catch(e){aToast('تعذّر الإلغاء: '+errCode(e),'err');}
+  ecoLoadPending();
+}
+async function ecoPendSettleAll(quiet){
+  const btn=document.getElementById('ecoPendSettle'),msg=document.getElementById('ecoPendMsg');if(btn)btn.disabled=true;
+  let n=0,pts=0;
+  try{
+    for(let i=0;i<40;i++){
+      const r=await adminWk('/admin/points-settle',{});const d=r.data||{};
+      if(r.status===404){if(!quiet)aToast('الـWorker المنشور أقدم من هذه الميزة — الصق أحدث worker.js','err',9000);break;}
+      if(d.reason==='paused'){if(!quiet)aToast('نظام النقاط متوقف — أعد تشغيله أولاً (قد يلزم 15 ثانية ليصل التغيير للـWorker)','warn',7000);break;}
+      if(!d.ok){if(!quiet)aToast('تعذّر الاعتماد (رمز '+r.status+')','err');break;}
+      n+=d.settled||0;pts+=d.pts||0;if(msg)msg.textContent='اعتُمد '+n+' زبون…';
+      if(!d.more)break;
+    }
+    if(n&&!quiet)aToast('اعتُمدت '+pts.toLocaleString('en-US')+' نقطة لـ '+n+' زبون','ok');
+  }catch(e){if(!quiet)aToast('تعذّر الاعتماد: '+errCode(e),'err');}
+  ecoLoadPending();
+}
 
 /* ══ QUICK SWITCHES (top of the Dashboard) ══
    Maintenance and "pause points & rewards" are the same two fields of settings/maintenance as in Settings (the Worker and the store already obey them);
@@ -690,9 +758,11 @@ async function qsMaint(){
 }
 async function qsPts(){
   const run=document.getElementById('qsPts').checked,off=!run;
-  if(off&&!confirm('إيقاف نظام النقاط والمكافآت؟ لن تُمنح نقاط ولا مكافأة يومية ولا عجلة ولا إحالة، ولن يستبدل أحد مكافأة حتى تعيد تشغيله. الطلبات التي تُسلَّم أثناء الإيقاف لا تأخذ نقاطاً بأثر رجعي.')){document.getElementById('qsPts').checked=true;return;}
+  if(off&&!confirm('إيقاف نظام النقاط؟\n• يختفي كل شيء عن النقاط من الموقع (القوائم، العجلة، المهام، المكافآت، لوحة الصدارة).\n• ما يكسبه الزبائن أثناء الإيقاف يُسجَّل «قيد المراجعة» ولا يظهر لهم، ويُعتمد عند إعادة التشغيل.\n• لا استبدال مكافآت حتى تعيد التشغيل.'))
+    {document.getElementById('qsPts').checked=true;return;}
   const el=document.getElementById('pointsOffMode');if(el)el.checked=off;
-  try{await db.collection('settings').doc('maintenance').set({pointsOff:off},{merge:true});aToast(off?'تم إيقاف نظام النقاط':'تم تشغيل نظام النقاط','ok');}
+  try{await db.collection('settings').doc('maintenance').set({pointsOff:off},{merge:true});aToast(off?'تم إيقاف نظام النقاط وإخفاؤه من الموقع':'تم تشغيل نظام النقاط — يُعتمد المعلّق تلقائياً','ok');
+    if(!off)setTimeout(()=>{ecoPendSettleAll(true);},17000);}   /* the Worker caches the switch for 15 s: credit everything held once it has seen the change */
   catch(e){aToast('تعذّر الحفظ: '+errCode(e),'err');}
   qsLoad();
 }

@@ -365,7 +365,21 @@ const T={
   }
 };
 
-function t(key){return T[S?.lang||'ar']?.[key]||T['ar']?.[key]||key;}
+/* Texts that talk about points have a points-free twin, used while the owner has the points system paused (S.pointsOff). */
+const T_NP={
+  ar:{login_sub:'سجّل دخولك لمتابعة طلباتك',reg_sub:'أنشئ حسابك لتتابع طلباتك بسهولة',prof_login_sub:'لتتبع طلباتك',t_ref_done:'تم تسجيل دعوتك!'},
+  en:{login_sub:'Sign in to follow your orders',reg_sub:'Create your account to track your orders easily',prof_login_sub:'To track your orders',t_ref_done:'Referral registered!'}
+};
+function t(key){const l=S?.lang||'ar';if(S&&S.pointsOff){const v=T_NP[l]&&T_NP[l][key]||T_NP.ar[key];if(v)return v;}return T[l]?.[key]||T['ar']?.[key]||key;}
+/* One switch for the whole storefront: <html class="pts-off"> hides every element marked .pts-ui (style.css); texts are re-applied. Cached so the next visit starts right. */
+function applyPtsMode(){
+  const off=!!(S&&S.pointsOff);
+  try{LS.setItem('gq_ptsoff',off?'1':'0');}catch(e){}
+  const h=document.documentElement;if(h.classList.contains('pts-off')===off)return;
+  h.classList.toggle('pts-off',off);
+  try{applyTranslations();}catch(e){}
+  try{if(off&&S.currentPage==='rewards')goPage('home');}catch(e){}
+}
 
 /* ══════════════════════════════════════════
    APPLY TRANSLATIONS
@@ -697,6 +711,7 @@ function toast(msg,type='tinfo'){
 const VALID_MODALS=['invoiceModal','authModal','regionModal','trackModal','checkoutModal','ratingModal','spinModal','supportModal','reportModal','termsModal','privacyModal','faqModal','aboutModal','prodModal','cartModal','orderDoneModal','accountModal'];
 function openM(id){
   if(!VALID_MODALS.includes(id))return;
+  if(id==='spinModal'&&S.pointsOff)return;
   clearInlineAlerts($(id));
   if(id==='accountModal'&&!(window.acctOpen&&window.acctOpen()))return;   /* needs a signed-in customer */
   if(id==='regionModal')renderRegionModal();
@@ -720,6 +735,7 @@ window.openWhatsApp=openWhatsApp;window.openEmail=openEmail;
 /* ══ PAGES ══ */
 function goPage(name){
   if(!['home','shop','rewards','profile','support'].includes(name))return;
+  if(name==='rewards'&&S.pointsOff)name='home';   /* the points page does not exist while the system is paused */
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('on'));
   document.querySelectorAll('.nav-ul li').forEach(l=>l.classList.remove('on'));
   $(`pg-${name}`)?.classList.add('on');S.currentPage=name;
@@ -905,7 +921,7 @@ async function loadSettings(){
   try{if(dProds&&dProds.exists&&Array.isArray(dProds.data().products)&&dProds.data().products.length){PRODS=dProds.data().products;realCatalog=true;}else PRODS=DEFAULT_PRODS;}catch(e){PRODS=DEFAULT_PRODS;}
   try{const d=dDisc;if(d&&d.exists){const x=d.data(),td=new Date().toISOString().split('T')[0];DISC=(x.active&&(!x.expiry||x.expiry>=td)&&x.value>0&&x.value<=100)?{active:true,value:x.value}:{active:false,value:0};}}catch(e){}
   try{if(dReg){const cfg=normRegCfg(dReg.exists?dReg.data():null);try{LS.setItem('gq_regcfg',JSON.stringify(cfg));}catch(e){}applyRegionConfig(cfg);}}catch(e){}
-  try{S.pointsOff=!!(dMaint&&dMaint.exists&&dMaint.data().pointsOff===true);}catch(e){}   /* owner's "pause points" switch */
+  try{if(dMaint)S.pointsOff=!!(dMaint.exists&&dMaint.data().pointsOff===true);applyPtsMode();}catch(e){}   /* owner's "pause points" switch: hides every points feature */
   try{const d=dMaint;if(d&&d.exists&&d.data().active){document.body.innerHTML=`<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#050507;color:#9AA3B5;font-family:'IBM Plex Sans Arabic',sans-serif;text-align:center"><div><h2 style="color:#F4F6FB;font-family:'Reem Kufi',sans-serif;letter-spacing:.14em;margin-bottom:12px">GLITCH Q</h2><p style="font-size:16px">${t('t_maintenance')}</p></div></div>`;return false;}}catch(e){}
   if(realCatalog)writeSettingsCache();
   return true;
@@ -1424,7 +1440,7 @@ async function endSess(fbU){
     }
   }catch(e){S.udata={points:0,history:[],notifications:[],favorites:[],orders:0,ratings:0,spins:0,gifts:0,shares:0,streak:0,referrals:0,totalSpend:0,badges:[],claimedMilestones:[]};}
   closeM('authModal');updHeaderUI();updProfUI();loadNotifs();bumpVisitor();
-  checkAchievements();checkMilestones();
+  checkAchievements();checkMilestones();ptsOnLogin();
   try{window.acctOnLogin&&window.acctOnLogin();}catch(e){}                    /* optional new-device alert + saved preferences */
   loadHistory();
   checkAbuse();
@@ -1557,6 +1573,9 @@ window.openReset=()=>{
 async function sendResetLink(email){
   const r=await fetch(WORKER+'/reset-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
   if(!r.ok)throw new Error('worker');
+  /* the server could not make or send the branded mail (same answer for every address, so nothing is revealed): Firebase sends its own plainer mail instead */
+  let j={};try{j=await r.json();}catch(e){}
+  if(j&&j.fallback===true){try{await auth.sendPasswordResetEmail(email);}catch(e){}}
 }
 function startResendCooldown(sec){
   const b=$('resetResend'),x=RESET_TX[S.lang==='en'?'en':'ar'];if(!b)return;
@@ -1837,15 +1856,16 @@ function initSpinTimer(){
 function initSpinTimerRw(){const ls=LS.getItem('gq_lastSpin');if(ls){const rem=parseInt(ls)+86400000-Date.now();if(rem>0){const h=Math.floor(rem/3600000),m=Math.floor((rem%3600000)/60000);setText('spinTimerRw',`${t('t_spin_next')} ${h}${S.lang==='en'?'h':'س'} ${m}${S.lang==='en'?'m':'د'}`);return;}}setText('spinTimerRw','');}
 
 window.doSpin=async function(){
-  if(S.spinning)return;if(S.pointsOff){toast(t('t_pts_paused'),'twarn');return;}const ls=LS.getItem('gq_lastSpin');
+  if(S.spinning)return;if(S.pointsOff)return;   /* paused: the wheel does not exist for the customer */const ls=LS.getItem('gq_lastSpin');
   if(ls&&Date.now()-parseInt(ls)<86400000){toast(t('t_spin_daily'),'twarn');return;}
   if(!S.user){toast(t('t_login_first'),'terr');openM('authModal');return;}
   S.spinning=true;const btn=$('spinBtn');if(btn){btn.disabled=true;btn.style.opacity='.5';}
   if($('spinPrize'))$('spinPrize').textContent='';
   const r=await wkCall('/account/spin',{});
+  if(r.data&&r.data.ok&&r.data.paused===true){S.spinning=false;S.pointsOff=true;applyPtsMode();return;}   /* the system was paused meanwhile: nothing to show */
   if(!(r.data&&r.data.ok)){
     S.spinning=false;if(btn){btn.disabled=false;btn.style.opacity='1';}
-    if(r.data&&r.data.reason==='paused'){S.pointsOff=true;toast(t('t_pts_paused'),'twarn');}
+    if(r.data&&r.data.reason==='paused'){S.pointsOff=true;applyPtsMode();}   /* switched off meanwhile: the page just hides it */
     else if(r.data&&r.data.reason==='wait'){LS.setItem('gq_lastSpin',String(Date.now()-(86400000-(r.data.remainingMs||86400000))));initSpinTimer();toast(t('t_spin_daily'),'twarn');}
     else if(r.data&&r.data.reason==='device_limit')toast(t('t_device_limit'),'twarn');
     else toast(t('t_error'),'terr');
@@ -1874,16 +1894,29 @@ async function onSpinDone(prize,srv){
   initSpinTimer();const btn=$('spinBtn');if(btn){btn.disabled=false;btn.style.opacity='1';}
 }
 
+/* While the owner has the points system paused the page shows nothing about points, but the daily visit still counts: the Worker records it as "under review".
+   When the system is back on, anything held for this customer is credited by the first rewards call (the Worker does it) and the balance is refreshed. */
+function ptsOnLogin(){
+  try{
+    if(!S.user||!S.udata)return;
+    if(S.pointsOff){
+      if(S.udata.lastLogin!==algiersDay())wkCall('/account/streak',{}).then(r=>{if(r.data&&r.data.ok&&r.data.paused===true){S.udata.streak=r.data.streak;S.udata.lastLogin=r.data.lastLogin;}}).catch(()=>{});
+    }else if((Number(S.udata.pendPts)||0)>0||(Number(S.udata.pendPool)||0)>0){
+      loadRewards(true).then(()=>{try{S.udata.pendPts=0;S.udata.pendPool=0;updProfUI();}catch(e){}}).catch(()=>{});
+    }
+  }catch(e){}
+}
 /* ══ STREAK ══ */
 window.claimStreak=async()=>{
   if(!S.user){openM('authModal');return;}
-  if(S.pointsOff){toast(t('t_pts_paused'),'twarn');return;}
+  if(S.pointsOff)return;
   const r=await wkCall('/account/streak',{});
+  if(r.data&&r.data.ok&&r.data.paused===true){S.pointsOff=true;applyPtsMode();return;}
   if(r.data&&r.data.ok){
     S.udata.streak=r.data.streak;S.udata.lastLogin=r.data.lastLogin;S.udata.points=r.data.points;
     toast(`${t('t_streak_reward')} +${r.data.bonus} ${t('t_pts')} 🔥${r.data.week?(S.lang==='en'?' · 7-day bonus!':' · مكافأة الأسبوع!'):''}`,'tok');if(navigator.vibrate)navigator.vibrate([10,30,10,50]);fireConfetti(20);renderRewardsPage();checkAchievements();
     const btn=$('claimBtn');if(btn){btn.disabled=true;btn.style.opacity='.5';}
-  }else if(r.data&&r.data.reason==='paused'){S.pointsOff=true;toast(t('t_pts_paused'),'twarn');}
+  }else if(r.data&&r.data.reason==='paused'){S.pointsOff=true;applyPtsMode();}
   else if(r.data&&r.data.reason==='done'){S.udata.lastLogin=algiersDay();toast(t('t_streak_done'),'twarn');renderRewardsPage();}
   else if(r.data&&r.data.reason==='device_limit')toast(t('t_device_limit'),'twarn');
   else toast(t('t_error'),'terr');
@@ -1891,7 +1924,7 @@ window.claimStreak=async()=>{
 
 /* ══ ACHIEVEMENTS ══ */
 async function checkAchievements(){
-  if(!S.user||!S.udata)return;const earned=new Set(S.udata.badges||[]);const newOnes=[];
+  if(!S.user||!S.udata||S.pointsOff)return;   /* badges live on the points page: none are awarded or announced while the system is paused */const earned=new Set(S.udata.badges||[]);const newOnes=[];
   BADGES.forEach(b=>{if(!earned.has(b.id)&&b.check(S.udata)){newOnes.push(b.id);earned.add(b.id);}});
   if(newOnes.length){S.udata.badges=[...earned];await db.collection('users').doc(S.user.uid).update({badges:[...earned]}).catch(()=>{});newOnes.forEach(id=>{const b=BADGES.find(x=>x.id===id);if(b)setTimeout(()=>toast(`${b.icon} ${t('t_badge_new')}: ${S.lang==='en'?b.nameEn:b.name}!`,'twarn'),500);});}
 }
@@ -1991,13 +2024,13 @@ window.claimMilestone=async function(rwId){
   if(!S.user||!S.udata){toast(t('t_login_first'),'terr');return;}
   if(!RL.ok('milestone',5,60000)){toast(t('t_too_many'),'twarn');return;}
   const rw=RW&&RW.rewards.find(x=>x.id===rwId);if(!rw)return;
-  if(S.pointsOff){toast(t('t_pts_paused'),'twarn');return;}
+  if(S.pointsOff)return;
   const r=await wkCall('/account/redeem',{id:rwId});
   if(r.data&&r.data.ok){
     S.udata.points=r.data.points;
     toast(t('t_rw_ok'),'tok');fireConfetti(50);
     await loadRewards(true);updProfUI();
-  }else if(r.data&&r.data.reason==='paused'){S.pointsOff=true;toast(t('t_pts_paused'),'twarn');renderMilestones();}
+  }else if(r.data&&r.data.reason==='paused'){S.pointsOff=true;applyPtsMode();}
   else if(r.data&&r.data.reason==='points')toast(t('t_ms_pts'),'twarn');
   else if(r.data&&r.data.reason==='locked'){toast(t('t_rw_locked'),'twarn');loadRewards(true);}
   else toast(t('t_ms_error'),'terr');
@@ -2253,6 +2286,7 @@ function renderFAQ(){
 
 function renderFAQList(list,faqs){
   list.innerHTML='';
+  if(S.pointsOff)faqs=faqs.filter(it=>!/نقاط|نقطة|المكافآت|points?\b|rewards?\b/i.test(String(it&&(it.q||'')+' '+(it&&it.qEn||'')+' '+(typeof it==='string'?it:''))));
   faqs.forEach(item=>{
     const q=S.lang==='en'?(item.qEn||item.q||String(item)):String(item.q||item);
     const a=S.lang==='en'?(item.aEn||item.a||''):String(item.a||'');

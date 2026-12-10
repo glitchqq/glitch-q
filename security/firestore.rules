@@ -54,6 +54,7 @@ service cloud.firestore {
         ])
         && d.keys().hasAll(['email', 'points', 'uid_short'])
         && d.email == request.auth.token.email
+        && request.auth.token.email_verified == true     // a profile exists only for a mailbox-proven account (the site creates it after the first verified sign-in): an unverified account can no longer squat somebody else's inbox in the one-account-per-inbox registry
         && d.points == 5
         && d.get('orders', 0) == 0 && d.get('ratings', 0) == 0 && d.get('spins', 0) == 0
         && d.get('gifts', 0) == 0 && d.get('shares', 0) == 0 && d.get('streak', 0) == 0

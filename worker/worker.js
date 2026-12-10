@@ -106,6 +106,7 @@ export default {
         '/admin/push':             () => handleAdminPush(request, env, cors),
         '/admin/diag':             () => handleAdminDiag(request, env, cors),
         '/admin/retention':        () => handleAdminRetention(request, env, cors),
+        '/admin/points-settle':    () => handleAdminPointsSettle(request, env, cors),
         '/account/invoice-email':  () => handleInvoiceEmail(request, env, cors),
         '/invoice/data':           () => handleInvoiceData(request, env, cors),
         '/admin/invoice-mail':     () => handleAdminInvoiceMail(request, env, cors),
@@ -130,7 +131,20 @@ export default {
    SMALL SHARED HELPERS
 ═══════════════════════════════════════ */
 function clientIp(request) {
-  return request.headers.get('CF-Connecting-IP') || 'unknown';
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  return ip.includes(':') ? ipv6Net64(ip) : ip;
+}
+/* An IPv6 customer owns a whole /64 (2^64 addresses): counting single addresses would let one machine dodge every per-network limit by rotating them.
+   Every limiter therefore sees the /64 prefix. IPv4 and IPv4-mapped addresses are unchanged. */
+function ipv6Net64(ip) {
+  try {
+    const s = String(ip).toLowerCase().split('%')[0];
+    if (s.includes('.')) return ip;
+    const parts = s.split('::'), head = parts[0] ? parts[0].split(':') : [], tail = parts.length > 1 && parts[1] ? parts[1].split(':') : [];
+    const all = parts.length > 1 ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+    if (all.length !== 8 || all.some(x => !/^[0-9a-f]{1,4}$/.test(x))) return ip;
+    return all.slice(0, 4).map(x => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+  } catch { return ip; }
 }
 
 // Sliding-window counter kept in memory (best effort per Worker instance).
@@ -961,6 +975,7 @@ const NICK_BLOCK = /glitch|admin|support|staff|moderator|مشرف|ادمن|أد�
 let _lb = null, _lbExp = 0;
 async function handleLeaderboard(request, env, cors) {
   if (hit('lb:' + clientIp(request), 30, 60000)) return json({ error: 'Too many requests' }, 429, cors);
+  if (await pointsPaused(env)) return json({ ok: true, top: [], paused: true }, 200, cors);   // the board is made of points: it disappears with them
   if (_lb && Date.now() < _lbExp) return json({ ok: true, top: _lb }, 200, cors);
   const rows = await fsQuery(env, 'users', { order: ['points', 'DESCENDING'], limit: 25 });
   /* a sign-up that never clicked its activation link is not a customer: older versions wrote its profile at sign-up, so keep those off the public board
@@ -1058,7 +1073,7 @@ function buildInvoiceData(oid, o, u, cat, accountEmail) {
     return { name: cleanText(l.name, 80) || '—', region: cleanText(p.sub, 40) || '—', qty, unit, total: qty * unit };
   });
   const first = cleanText(u.firstName || '', 40), last = cleanText(u.lastName || '', 40);
-  let customer = [first, last].filter(Boolean).join(' ') || cleanText(u.name, 80);
+  let customer = lettersOnly([first, last].filter(Boolean).join(' ') || cleanText(u.name, 80), 60);
   if (!customer || NF.bad(customer)) customer = 'Customer';
   const contact = cleanText(o.receiveContact, 254);
   const email = o.receiveMethod === 'email';
@@ -1480,6 +1495,21 @@ async function handleAdminDiag(request, env, cors) {
     const r = await sendBrevo(env, { kind: 'test', to, subject: 'تجربة الإيميل | Glitch Q', html: buildResetEmail(MAIL_SITE + 'reset.html?mode=test'), text: buildResetText(MAIL_SITE + 'reset.html?mode=test') });
     return json({ ok: r.ok, status: r.status || 0, detail: r.detail || '', to: maskEmail(to) }, 200, cors);
   }
+  if (act === 'resettest') {
+    // the REAL password-reset chain for the owner's own address — Google token → Firebase link → branded mail — reporting the step that fails
+    if (hit('adiag-reset', 5, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+    const to = String(a.claims.email).toLowerCase();
+    const steps = { token: false, firebase: null, brevo: null };
+    const t = await getAdminToken(env).catch(() => null);
+    steps.token = !!t;
+    if (!t) return json({ ok: false, failedAt: 'token', steps, to: maskEmail(to) }, 200, cors);
+    const made = await resetLinkFor(env, t, to);
+    steps.firebase = { ok: made.ok, status: made.status || 0, why: made.ok ? '' : made.why };
+    if (!made.ok) return json({ ok: false, failedAt: 'firebase', steps, to: maskEmail(to) }, 200, cors);
+    const r = await sendBrevo(env, { kind: 'reset', to, subject: 'إعادة تعيين كلمة المرور | Glitch Q', html: buildResetEmail(made.link), text: buildResetText(made.link) });
+    steps.brevo = { ok: r.ok, status: r.status || 0, why: r.ok ? '' : String(r.detail || r.why || '').slice(0, 140) };
+    return json({ ok: r.ok, failedAt: r.ok ? '' : 'brevo', steps, to: maskEmail(to) }, 200, cors);
+  }
   if (act !== 'run') return json({ error: 'Unknown action' }, 400, cors);
 
   const out = { v: WORKER_V, at: Date.now(), secrets: { brevo: !!env.BREVO_API_KEY, firebase: !!env.FIREBASE_SERVICE_ACCOUNT, telegram: !!(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID) }, ai: { provider: aiProvider(env) || 'none' } };
@@ -1784,12 +1814,12 @@ async function retentionTick(env, { force = false, dry = false, origin = RET_ORI
         if (dry || !spend(8)) continue;
         if (await isBanned(env, r.id)) continue;
         const d = r.data, extra = TIERS[tierIndex(d)].boost, mult = Math.round(effEarnPct(e, extra) / e.earnPct * 100) / 100;
-        const x = await retDeliver(env, origin, ret, r.id, 'abandoned', { name: retName(d), product: cleanText(d.cartName, 100), total: Number(d.cartTotal) || 0, mult: mult > 1 ? mult : 0 }, { cartAt: 0 });
+        const x = await retDeliver(env, origin, ret, r.id, 'abandoned', { name: retName(d), product: cleanText(d.cartName, 100), total: Number(d.cartTotal) || 0, mult: !paused && mult > 1 ? mult : 0 }, { cartAt: 0 });
         if (x.sent && x.mailed) out.mails++;
       }
     }
-    /* 4) win-back: a customer who has gone quiet, with his balance, the next reward, and (honestly) a one-week points boost */
-    if (spend(2)) {
+    /* 4) win-back: a customer who has gone quiet, with his balance, the next reward, and (honestly) a one-week points boost (never during a pause: the whole message is about points) */
+    if (!paused && spend(2)) {
       const rows = await fsQuery(env, 'users', { filters: [['lastPurchaseAt', 'GREATER_THAN', now - 180 * DAY_MS], ['lastPurchaseAt', 'LESS_THAN', now - ret.winbackDays * DAY_MS]], limit: 8 });
       const cand = rows.filter(r => now - (Number(r.data.ret_winback_at) || 0) >= RET_COOL.winback);
       out.winback = cand.length;
@@ -1829,7 +1859,7 @@ async function retentionTick(env, { force = false, dry = false, origin = RET_ORI
         const u = await fsGet(env, `users/${r.data.userId}`);
         if (!u.exists || await isBanned(env, r.data.userId)) continue;
         const d = u.data, red = redeemablePts(d, e), nr = nextReward(red, e.rewards, e);
-        const x = await retDeliver(env, origin, ret, r.data.userId, 'thanks', { name: retName(d), product: cleanText(r.data.product || '', 100), points: Math.max(0, Math.floor(Number(d.points) || 0)), rewardName: nr ? nr.reward.name : '', missing: nr ? nr.missing : 0 });
+        const x = await retDeliver(env, origin, ret, r.data.userId, 'thanks', { name: retName(d), product: cleanText(r.data.product || '', 100), points: Math.max(0, Math.floor(Number(d.points) || 0)), rewardName: nr && !paused ? nr.reward.name : '', missing: nr ? nr.missing : 0 });
         if (x.sent && x.mailed) out.mails++;
       }
     }
@@ -2274,7 +2304,8 @@ function normDay(v) {
 async function handleStreak(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
   const [paused, e] = await Promise.all([pointsPaused(env), loadEcon(env)]);
-  if (paused) return json({ ok: false, reason: 'paused' }, 200, cors);
+  /* While the owner has the points system paused the check-in is still COUNTED (the streak keeps running) but the points go to the customer's
+     "under review" bucket (pend*), and the answer carries no amounts: the storefront shows nothing about points during a pause. */
   if (await claimDue(env, g.uid, 's') && await freeClaimOver(env, g.uid, 's', request)) return json({ ok: false, reason: 'device_limit' }, 200, cors);
   const today = dzDay(), yesterday = dzDay(-1);
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {
@@ -2284,17 +2315,18 @@ async function handleStreak(request, env, cors) {
     const streak = last === yesterday ? (Number(cur.data.streak) || 0) + 1 : 1;
     const week = streak % 7 === 0;                                           // every 7th consecutive day pays the weekly bonus on top of the daily amount
     const bonus = e.checkinPts + (week ? e.weekBonusPts : 0);
+    if (paused) return { fields: { streak, lastLogin: today, ...(bonus ? pendFields(cur.data, 'streak', bonus, 0, 0) : {}) }, _bonus: bonus, _streak: streak, _week: week };
     return { fields: { streak, lastLogin: today }, transforms: bonus ? { inc: { points: bonus } } : {}, _bonus: bonus, _streak: streak, _week: week };
   });
   if (res.aborted) return json({ ok: false, reason: res.abort }, res.abort === 'done' ? 200 : 404, cors);
   if (!res.ok) return json({ error: 'Please try again' }, 503, cors);
+  if (paused) return json({ ok: true, paused: true, streak: res.out._streak, lastLogin: today }, 200, cors);
   return json({ ok: true, bonus: res.out._bonus, streak: res.out._streak, week: res.out._week, lastLogin: today, points: (Number(res.cur.data.points) || 0) + res.out._bonus }, 200, cors);
 }
 
 async function handleSpin(request, env, cors) {
   const g = await account(request, env, cors); if (g.err) return g.err;
   const [paused, e] = await Promise.all([pointsPaused(env), loadEcon(env)]);
-  if (paused) return json({ ok: false, reason: 'paused' }, 200, cors);
   if (await claimDue(env, g.uid, 'w') && await freeClaimOver(env, g.uid, 'w', request)) return json({ ok: false, reason: 'device_limit' }, 200, cors);
   const now = Date.now();
   const idx = randomInt(SPIN_SLOTS), prize = { pts: e.wheelPts };             // fixed prize; the slice is only where the animation stops
@@ -2302,6 +2334,7 @@ async function handleSpin(request, env, cors) {
     if (!cur.exists) return { abort: 'nouser' };
     const last = Number(cur.data.lastSpinAt) || 0;
     if (now - last < 86400000) return { abort: { reason: 'wait', remainingMs: 86400000 - (now - last) } };
+    if (paused) return { fields: { lastSpinAt: now, ...(prize.pts > 0 ? pendFields(cur.data, 'spin', prize.pts, 0, 0) : {}) }, transforms: { inc: { spins: 1 } } };   // counted, held for review, nothing shown
     return { fields: { lastSpinAt: now }, transforms: { inc: { spins: 1, ...(prize.pts > 0 ? { points: prize.pts } : {}) } } };
   });
   if (res.aborted) {
@@ -2310,7 +2343,53 @@ async function handleSpin(request, env, cors) {
     return json({ ok: false, reason: 'nouser' }, 404, cors);
   }
   if (!res.ok) return json({ error: 'Please try again' }, 503, cors);
+  if (paused) return json({ ok: true, paused: true, index: idx }, 200, cors);
   return json({ ok: true, index: idx, pts: prize.pts, points: (Number(res.cur.data.points) || 0) + prize.pts, spins: (Number(res.cur.data.spins) || 0) + 1 }, 200, cors);
+}
+
+/* ── points "under review" ──────────────────────────────────────────────────────────────────────────────────────────────
+   While settings/maintenance.pointsOff is on, everything a customer earns (check-in, wheel, delivered orders, the bonus for an invited friend)
+   is added to users/{uid}.pendPts / pendPool / pendRefPts instead of points / rewardPool / refPoints, with a short log (pendLog, newest 30)
+   the owner can read in the panel. Nothing is shown to the customer. When the owner switches the system back on, settlePending() moves the
+   bucket into the real balance — per customer, the first time the Worker sees him (rewards / check-in / spin / redeem), or all at once from
+   the panel (/admin/points-settle). The admin panel writes the same fields when it delivers an order during a pause (admin.js completeOrder). */
+const PEND_LOG_MAX = 30;
+function pendFields(cur, kind, pts, pool, refPts) {
+  const log = Array.isArray(cur.pendLog) ? cur.pendLog.filter(x => x && typeof x === 'object').slice(-(PEND_LOG_MAX - 1)) : [];
+  log.push({ k: String(kind).slice(0, 12), pts: Math.max(0, Math.floor(pts)), at: Date.now() });
+  return {
+    pendPts: Math.max(0, Math.floor(Number(cur.pendPts) || 0)) + Math.max(0, Math.floor(pts)),
+    pendPool: Math.max(0, Math.floor(Number(cur.pendPool) || 0)) + Math.max(0, Math.floor(pool)),
+    pendRefPts: Math.max(0, Math.floor(Number(cur.pendRefPts) || 0)) + Math.max(0, Math.floor(refPts)),
+    pendLog: log,
+  };
+}
+const hasPending = d => !!d && (Math.floor(Number(d.pendPts) || 0) > 0 || Math.floor(Number(d.pendPool) || 0) > 0);
+async function settlePending(env, uid) {
+  const res = await fsUpdate(env, `users/${uid}`, cur => {
+    if (!cur.exists || !hasPending(cur.data)) return { abort: 'none' };
+    const p = Math.max(0, Math.floor(Number(cur.data.pendPts) || 0)), w = Math.max(0, Math.floor(Number(cur.data.pendPool) || 0)), rp = Math.max(0, Math.floor(Number(cur.data.pendRefPts) || 0));
+    const note = { title: '🎉 تم اعتماد نقاطك', msg: `انتهت مراجعة نقاطك وأُضيف ${p.toLocaleString('en-US')} نقطة إلى رصيدك. شكراً لوجودك معنا!`, date: dzDate(), read: false, kind: 'msg' };
+    return { fields: { pendPts: 0, pendPool: 0, pendRefPts: 0, pendLog: [] }, transforms: { inc: { points: p, rewardPool: w, ...(rp ? { refPoints: rp } : {}) }, arrayUnion: { notifications: [note] } }, _p: p, _w: w, _rp: rp };
+  });
+  return res.ok ? { ok: true, pts: res.out._p, pool: res.out._w, refPts: res.out._rp } : { ok: false };
+}
+
+// POST /admin/points-settle { idToken }  — owner only. Credits the "under review" points of up to 12 customers per call (the free plan allows 50 sub-requests
+// per invocation); the panel repeats the call while `more` is true. Refused while the points system is paused.
+async function handleAdminPointsSettle(request, env, cors) {
+  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
+  const body = await readJson(request, 2048);
+  if (!body) return json({ error: 'Invalid data' }, 400, cors);
+  const a = await who(body.idToken, env, cors, false);
+  if (a.err) return a.err;
+  if (!isAdminClaims(a.claims, env)) return json({ error: 'Forbidden' }, 403, cors);
+  if (hit('apts', 60, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+  if (await pointsPaused(env)) return json({ ok: false, reason: 'paused' }, 200, cors);
+  const rows = await fsQuery(env, 'users', { filters: [['pendPts', 'GREATER_THAN', 0]], limit: 13 });
+  let done = 0, pts = 0;
+  for (const r of rows.slice(0, 12)) { const x = await settlePending(env, r.id); if (x.ok) { done++; pts += x.pts; } }
+  return json({ ok: true, settled: done, pts, more: rows.length > 12 }, 200, cors);
 }
 
 // What the customer may redeem right now. Nothing here reveals cost prices or margins (only a multiplier like ×1.25, never a percentage of profit).
@@ -2320,6 +2399,10 @@ async function handleRewards(request, env, cors) {
   if (!u.exists) return json({ ok: false, reason: 'nouser' }, 404, cors);
   const now = Date.now();
   let d = u.data;
+  if (!paused && hasPending(d)) {                          // the owner reopened the system: what was earned during the pause is credited now
+    const x = await settlePending(env, g.uid);
+    if (x.ok) d = { ...d, points: (Number(d.points) || 0) + x.pts, rewardPool: (Number(d.rewardPool) || 0) + x.pool, refPoints: (Number(d.refPoints) || 0) + x.refPts, pendPts: 0, pendPool: 0, pendRefPts: 0 };
+  }
   if (!d.firstSeenAt) {                                   // the expiry clock of a customer with no delivered order starts the first time we see him
     const w = await fsCommit(env, [fsWrite(env, `users/${g.uid}`, { fields: { firstSeenAt: now }, precondition: { exists: true } })]);
     if (w.ok) d = { ...d, firstSeenAt: now };
@@ -2455,7 +2538,7 @@ function maskEmail(e) {
   const [u, d] = String(e).split('@');
   return (u.length <= 2 ? u[0] + '*' : u.slice(0, 2) + '***') + '@' + d;
 }
-const WORKER_V = 19;
+const WORKER_V = 20;
 const MAIL_FROM = { name: 'Glitch Q', email: 'glitchq1q@gmail.com' };
 // A rolling record of the last 40 mails (mail_log/recent — owner/Worker only by the catch-all rule): kind, ok, Brevo's status, a short reason,
 // a MASKED address. It is what the owner reads in the panel's "System check" when "the mail did not arrive". Best effort: never throws.
@@ -2993,63 +3076,90 @@ async function handleResetPassword(request, env, cors) {
   }
   resetStore.set(resetKey, now);
   // durable per-address limit (the in-memory one above resets whenever the Worker instance changes)
-  if (await dHit(env, 'reset_' + (await sha256Hex(email)).slice(0, 40), RESET_PER_EMAIL.max, RESET_PER_EMAIL.windowSec)) return json({ ok: true }, 200, cors);
-
-  // Generate Firebase password reset link via Admin API
-  let resetLink;
-  try {
-    const adminToken = await getAdminToken(env);
-    if (!adminToken) { await mailLog(env, 'reset', false, 0, 'no Google access token (FIREBASE_SERVICE_ACCOUNT?)', maskEmail(email)); return json({ ok: true }, 200, cors); }
-
-    const fbRes = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/projects/glitch-q/accounts:sendOobCode`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${adminToken}`,
-          'X-Firebase-Client': 'fire-admin-node/12.0.0',
-          'X-Goog-User-Project': 'glitch-q',
-        },
-        body: JSON.stringify({
-          requestType: 'PASSWORD_RESET',
-          email,
-          returnOobLink: true,
-        }),
-      }
-    );
-    const fbData = await fbRes.json();
-    console.log('OOB_RESPONSE status=' + fbRes.status + ' keys=' + Object.keys(fbData).join(',') + ' hasLink=' + !!fbData.oobLink);
-    if (!fbRes.ok || !fbData.oobLink) {
-      console.error('OOB_ERROR status=' + fbRes.status + ' body=' + JSON.stringify(fbData));
-      const fe = String((fbData && fbData.error && (fbData.error.message || fbData.error.status)) || fbRes.status).slice(0, 100);
-      // an address that has no account is normal and must stay invisible to the caller; anything else is a setup problem the owner has to see
-      await mailLog(env, 'reset', false, fbRes.status, /EMAIL_NOT_FOUND|USER_NOT_FOUND/.test(fe) ? 'no account for this address' : 'firebase: ' + fe, maskEmail(email));
-      return json({ ok: true }, 200, cors);
-    }
-
-    // Extract oobCode and point to our reset page on Firebase Hosting
-    const fbUrl = new URL(fbData.oobLink);
-    const oobCode = fbUrl.searchParams.get('oobCode');
-    if (!oobCode) return json({ ok: true }, 200, cors);
-
-    resetLink = `${MAIL_SITE}reset.html?mode=resetPassword&oobCode=${encodeURIComponent(oobCode)}`;
-  } catch (e) {
-    console.error('Firebase reset error:', e.message);
+  const durKey = 'reset_' + (await sha256Hex(email)).slice(0, 40);
+  // a failure on OUR side (no Google token, Firebase error, mail provider down) must not use up the customer's allowance: the attempt is given back
+  const giveBack = async () => { resetStore.delete(resetKey); await dRefund(env, durKey); };
+  if (await dHit(env, durKey, RESET_PER_EMAIL.max, RESET_PER_EMAIL.windowSec)) {
+    await mailLog(env, 'reset', false, 429, 'limit: this address already asked ' + RESET_PER_EMAIL.max + ' times this hour', maskEmail(email));   // visible to the owner, invisible to the caller
     return json({ ok: true }, 200, cors);
   }
 
-  // Only a real account reaches this point (an unknown address stopped above). A daily cap on reset mails protects the shared mail quota.
-  if (await dHit(env, 'resetmail_' + dzDay(), RESET_MAILS_PER_DAY, 90000)) { console.error('RESET_DAILY_CAP_REACHED'); return json({ ok: true }, 200, cors); }
+  // Generate Firebase password reset link via Admin API
+  let adminToken = null, made;
+  try {
+    adminToken = await getAdminToken(env);
+    if (!adminToken) {
+      await mailLog(env, 'reset', false, 0, 'no Google access token (FIREBASE_SERVICE_ACCOUNT?)', maskEmail(email));
+      await giveBack();
+      return json({ ok: true, fallback: true }, 200, cors);      // the browser asks Firebase to send its own mail (same answer for every address: nothing is revealed)
+    }
+    made = await resetLinkFor(env, adminToken, email);
+  } catch (e) {
+    console.error('Firebase reset error:', e.message);
+    await mailLog(env, 'reset', false, 0, 'error: ' + String(e.message).slice(0, 80), maskEmail(email));
+    await giveBack();
+    return json({ ok: true, fallback: true }, 200, cors);
+  }
+  if (!made.ok) {
+    // an address that has no account is normal and must stay invisible to the caller; anything else is a setup problem the owner has to see
+    const unknown = /EMAIL_NOT_FOUND|USER_NOT_FOUND/.test(made.why);
+    await mailLog(env, 'reset', false, made.status || 0, unknown ? 'no account for this address' : 'firebase: ' + made.why, maskEmail(email));
+    if (unknown) return json({ ok: true }, 200, cors);
+    await giveBack();
+    return json({ ok: true, fallback: true }, 200, cors);
+  }
 
-  // Build branded email (HTML + plain-text alternative)
-  const emailHtml = buildResetEmail(resetLink);
-  const emailText = buildResetText(resetLink);
+  // Only a real account reaches this point (an unknown address stopped above). A daily cap on reset mails protects the shared mail quota.
+  if (await dHit(env, 'resetmail_' + dzDay(), RESET_MAILS_PER_DAY, 90000)) { console.error('RESET_DAILY_CAP_REACHED'); await mailLog(env, 'reset', false, 429, 'limit: daily reset-mail cap reached', maskEmail(email)); return json({ ok: true }, 200, cors); }
 
   // Send via Brevo — the shared sender logs the outcome (kind "reset") so a refused mail is visible to the owner
-  await sendBrevo(env, { kind: 'reset', to: email, subject: 'إعادة تعيين كلمة المرور | Glitch Q', html: emailHtml, text: emailText });
+  const sent = await sendBrevo(env, { kind: 'reset', to: email, subject: 'إعادة تعيين كلمة المرور | Glitch Q', html: buildResetEmail(made.link), text: buildResetText(made.link) });
+  if (!sent.ok) {
+    // the branded mail could not leave: let Firebase send its own plainer mail so the customer is never left without a link
+    const fb = await firebaseOwnMail(env, adminToken, email);
+    await mailLog(env, 'reset', fb, fb ? 200 : 0, fb ? 'sent by Firebase instead (the mail provider refused)' : 'Firebase fallback failed too', maskEmail(email));
+    if (!fb) await giveBack();
+  }
 
   return json({ ok: true }, 200, cors);
+}
+
+// Firebase makes the one-time link and returns it (returnOobLink: nothing is e-mailed by Firebase). Used by the real flow and by the owner's real-flow test.
+async function resetLinkFor(env, token, email) {
+  let res;
+  try {
+    res = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${pid(env)}/accounts:sendOobCode`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-Firebase-Client': 'fire-admin-node/12.0.0', 'X-Goog-User-Project': pid(env) },
+      body: JSON.stringify({ requestType: 'PASSWORD_RESET', email, returnOobLink: true }),
+    });
+  } catch (e) { return { ok: false, status: 0, why: 'network' }; }
+  const j = await res.json().catch(() => ({}));
+  const why = String((j && j.error && (j.error.message || j.error.status)) || res.status).slice(0, 100);
+  if (!res.ok || !j.oobLink) return { ok: false, status: res.status, why };
+  let code = '';
+  try { code = new URL(j.oobLink).searchParams.get('oobCode') || ''; } catch { /* below */ }
+  if (!code) return { ok: false, status: res.status, why: 'no oobCode in the link' };
+  return { ok: true, status: res.status, link: `${MAIL_SITE}reset.html?mode=resetPassword&oobCode=${encodeURIComponent(code)}` };
+}
+// Fallback when our mail provider fails: without returnOobLink Firebase sends its OWN reset mail to the address.
+async function firebaseOwnMail(env, token, email) {
+  try {
+    const r = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${pid(env)}/accounts:sendOobCode`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-Goog-User-Project': pid(env) },
+      body: JSON.stringify({ requestType: 'PASSWORD_RESET', email }),
+    });
+    return r.ok;
+  } catch { return false; }
+}
+// Give one use of a durable counter back (an attempt that failed on our side).
+async function dRefund(env, key) {
+  try {
+    await fsUpdate(env, `rate_limits/${key}`, cur => {
+      if (!cur.exists || !(Number(cur.data.n) > 0) || !(Number(cur.data.until) > Date.now())) return { abort: 'none' };
+      return { fields: { n: Number(cur.data.n) - 1, until: Number(cur.data.until) } };
+    });
+  } catch { /* best effort */ }
 }
 
 /* ═══════════════════════════════════════
@@ -3227,6 +3337,9 @@ async function handleLoginAlert(request, env, cors) {
   const email = String(claims.email || '').toLowerCase();
   if (!email || claims.email_verified !== true) return json({ ok: true, sent: false }, 200, cors);
   if (throttled('alert_' + uid, 5 * 60 * 1000)) return json({ ok: true, sent: false }, 200, cors);
+  /* durable caps (the 5-minute spacing above lives in one isolate's memory): at most 3 alerts per account per day and 40 for the whole store, so
+     nobody can use his own "alert me on new logins" switch to burn the mail quota that carries the order codes */
+  if (await dHit(env, 'alert_' + (await sha256Hex(uid)).slice(0, 24) + '_' + dzDay(), 3, 129600) || await dHit(env, 'alertall_' + dzDay(), 40, 129600)) return json({ ok: true, sent: false }, 200, cors);
 
   const PROJECT_ID = env.FIREBASE_PROJECT_ID || 'glitch-q';
   const fsToken = await getFirebaseToken(env);
@@ -3698,7 +3811,8 @@ Glitch Q`;
 
 /* ── 1b) account verification ────────────────────────────────────────── */
 // (this part of the file is also evaluated on its own by the template tests, so it must not lean on helpers defined above it)
-const mailName = (s) => safeName(String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30));
+const lettersOnly = (s, n) => String(s == null ? '' : s).replace(/[^\p{L}\p{M}\s.'’-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, n);   // a name printed in OUR mail can never carry links, digits or sentences
+const mailName = (s) => safeName(lettersOnly(s, 30));
 function buildVerifyEmail(verifyLink, firstName) {
   const link = escHtml(verifyLink);
   const t = MAIL_TONE.crimson;
@@ -3712,7 +3826,7 @@ function buildVerifyEmail(verifyLink, firstName) {
     mSteps([
       'تفتح صفحة تؤكد تفعيل حسابك.',
       'ارجع إلى المتجر وسجّل الدخول بالبريد وكلمة المرور.',
-      'اطلب بطاقاتك وتابع طلباتك ونقاطك من حسابك.',
+      'اطلب بطاقاتك وتابع طلباتك من حسابك.',
     ], t),
     mGap(10),
     mSmall('إذا لم يعمل الزر، انسخ هذا الرابط والصقه في المتصفح:'),

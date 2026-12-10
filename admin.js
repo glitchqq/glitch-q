@@ -119,6 +119,7 @@ function switchTab(name){
   document.getElementById(`tab-${name}`)?.classList.add('on');
   document.querySelectorAll('.sb-item').forEach(i=>{if(i.getAttribute('onclick')?.includes(`'${name}'`))i.classList.add('on');});
   document.getElementById('topbarTitle').textContent=TAB_TITLES[name]||name;
+  document.querySelectorAll('#mnav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===name));
   if(name==='dashboard')setTimeout(vzRedraw,30);
   if(name==='orders')loadOrders();
   if(name==='settings')pushRefresh();
@@ -173,6 +174,7 @@ async function loadDashboard(){
     document.getElementById('sbReportBadge').textContent=reportsSnap.size;
     try{frSidebar(orders);}catch(e){}
     window._dash={orders,users:custDocs.map(d=>({id:d.id,...d.data()}))};   /* feeds the quick-search palette and the charts */
+    try{renderAttention(orders,window._dash.users,reportsSnap.size);mnSync();}catch(e){console.error('attention',e);}
     try{renderInsights(orders,window._dash.users);}catch(e){console.error('insights',e);}
     // Recent orders
     const recent=orders.sort((a,b)=>(b.ts?.seconds||0)-(a.ts?.seconds||0)).slice(0,5);
@@ -196,6 +198,45 @@ async function loadDashboard(){
   }catch(e){console.error('Dashboard error:',e);}
 }
 
+/* ══ HOME: greeting + «what needs you now» + phone bottom bar ══ */
+let _attnLast=null;const _attnX={claims:0};
+function mnSync(){const n=parseInt(document.getElementById('sbPendingBadge')?.textContent,10)||0,b=document.getElementById('mnPend');if(b){b.textContent=n>99?'99+':n;b.style.display=n?'':'none';}}
+function attnGo(tab,f){
+  if(tab==='orders'&&f){currentOrderFilter=f;document.querySelectorAll('#tab-orders .filter-btn').forEach(b=>b.classList.toggle('on',(b.getAttribute('onclick')||'').includes("'"+f+"'")));}
+  switchTab(tab);
+}
+/* the extra counters that arrive later from another loader (e.g. waiting reward claims) */
+function attnSet(k,n){_attnX[k]=Number(n)||0;if(_attnLast)renderAttention(_attnLast.orders,_attnLast.users,_attnLast.reports);}
+function renderAttention(orders,users,reports){
+  _attnLast={orders,users,reports};
+  const g=document.getElementById('attnGrid');if(!g)return;
+  const cnt=f=>orders.filter(f).length;
+  const pend=cnt(o=>o.status==='pending'),proc=cnt(o=>o.status==='processing');
+  const held=cnt(o=>o.hold===true&&(o.status==='pending'||o.status==='processing'));
+  const noRcpt=cnt(o=>o.status==='pending'&&o.paymentMethod==='baridimob'&&!o.hasReceipt);
+  const pendPts=users.filter(u=>(Number(u.pendPts)||0)>0||(Number(u.pendRefPts)||0)>0).length;
+  const items=[
+    [held,'طلبات محجوزة للمراجعة (احتيال)','fa-hand','red','abuse',''],
+    [pend,'طلبات تنتظر المراجعة','fa-hourglass-half','gold','orders','pending'],
+    [proc,'طلبات قيد المعالجة — بانتظار الكود','fa-gear','blue','orders','processing'],
+    [noRcpt,'طلبات BaridiMob بلا وصل مرفق','fa-receipt','orange','orders','pending'],
+    [reports||0,'بلاغات مفتوحة','fa-flag','red','reports',''],
+    [_attnX.claims,'مكافآت استبدلها الزبائن','fa-gift','gold','economy',''],
+    [pendPts,'عملاء لديهم نقاط تحت المراجعة','fa-hourglass-start','blue','economy','']
+  ].filter(x=>x[0]>0);
+  g.innerHTML=items.length?items.map(([n,l,ic,tone,tab,f])=>`<button type="button" class="attn-it ${tone==='gold'?'':tone}" onclick="attnGo('${tab}','${f}')"><span class="attn-ic"><i class="fa-solid ${ic}"></i></span><span class="attn-tx"><span class="attn-n">${n.toLocaleString('en-US')}</span><span class="attn-l">${l}</span></span><i class="fa-solid fa-chevron-left attn-go"></i></button>`).join(''):`<div class="attn-ok"><i class="fa-solid fa-circle-check"></i> كل شيء تحت السيطرة — لا يوجد شيء ينتظرك الآن</div>`;
+  /* greeting + today's numbers */
+  const t0=new Date();t0.setHours(0,0,0,0);const since=t0.getTime();
+  const today=orders.filter(o=>(o.ts?.seconds||0)*1000>=since);
+  const todayRev=today.filter(o=>o.status==='done').reduce((a,o)=>a+(o.totalDZD||0),0);
+  const h=new Date().getHours(),hi=h<12?'صباح الخير':h<18?'طاب يومك':'مساء الخير';
+  const nm=(document.getElementById('sbAdminName')?.textContent||'').trim().split(/\s+/)[0];
+  const T=document.getElementById('helloTitle'),S=document.getElementById('helloSub'),K=document.getElementById('helloKpi');
+  if(T)T.textContent=hi+(nm&&nm!=='Admin'?' '+nm:'')+' 👋';
+  if(S)S.textContent=pend?`لديك ${pend.toLocaleString('en-US')} ${pend===1?'طلب':'طلبات'} بانتظار المراجعة.`:'لا توجد طلبات معلّقة — كل شيء هادئ.';
+  if(K)K.innerHTML=`<div><b>${today.length.toLocaleString('en-US')}</b><span>طلبات اليوم</span></div><div><b>${todayRev.toLocaleString('en-US')}</b><span>دج مؤكدة اليوم</span></div><div><b>${(users.length||0).toLocaleString('en-US')}</b><span>عملاء</span></div>`;
+}
+
 /* ══ ORDERS ══ */
 async function loadOrders(){
   const el=document.getElementById('ordersList');el.innerHTML=loading();
@@ -207,11 +248,15 @@ function loadMoreOrders(){ordersLoaded+=20;loadOrders();}
 function renderOrders(){
   const el=document.getElementById('ordersList');el.innerHTML='';
   const q=(document.getElementById('orderSearch')?.value||'').toLowerCase();
+  /* counters on the filter chips + a one-line summary of what is loaded */
+  {const c={all:allOrders.length,pending:0,processing:0,done:0,rejected:0};allOrders.forEach(o=>{if(c[o.status]!==undefined)c[o.status]++;else c.rejected++;});
+   Object.keys(c).forEach(k=>{const e=document.getElementById('ofc-'+k);if(e)e.textContent=c[k];});
+   const sum=document.getElementById('ordSum');if(sum){const rev=allOrders.filter(o=>o.status==='done').reduce((a,o)=>a+(o.totalDZD||0),0);sum.innerHTML=allOrders.length?`<span>المحمَّل: <b>${allOrders.length}</b> طلب</span><span>مكتمل: <b>${rev.toLocaleString('en-US')}</b> دج</span>`:'';}}
   let filtered=allOrders.filter(o=>currentOrderFilter==='all'||o.status===currentOrderFilter);
   if(q)filtered=filtered.filter(o=>(o.id||'').toLowerCase().includes(q)||(o.product||'').toLowerCase().includes(q)||(o.receiveContact||'').toLowerCase().includes(q));
   if(!filtered.length){el.innerHTML=empty('لا توجد طلبات');return;}
   filtered.forEach(o=>{
-    const card=document.createElement('div');card.className='adm-card';
+    const card=document.createElement('div');card.className='adm-card';card.dataset.st=['pending','processing','done'].includes(o.status)?o.status:'rejected';
     const sc=o.status==='done'?'badge-done':o.status==='pending'?'badge-pend':o.status==='processing'?'badge-proc':'badge-rej';
     const stxt=STATUS_AR[o.status]||'مرفوض';
     card.innerHTML=`
@@ -355,6 +400,14 @@ function closeConfirmModal(){document.getElementById('confirmModal').classList.a
    Same arithmetic as monthEndISO() in worker.js; worker.test.mjs checks the two agree. */
 function codeUntil(ms){const d=new Date((ms||Date.now())+3600000);const y=d.getUTCFullYear(),m=d.getUTCMonth();const last=new Date(Date.UTC(y,m+1,0)).getUTCDate();return `${y}-${String(m+1).padStart(2,'0')}-${String(last).padStart(2,'0')}`;}
 
+/* Points earned while the owner has the points system paused go to a per-customer "under review" bucket (same arithmetic as pendFields() in worker.js).
+   worker.js credits it when the system is switched back on. Newest 30 log lines are kept for the owner to read. */
+function pendMerge(cur,kind,pts,pool,refPts){
+  cur=cur||{};const n=v=>Math.max(0,Math.floor(Number(v)||0));
+  const log=(Array.isArray(cur.pendLog)?cur.pendLog.filter(x=>x&&typeof x==='object'):[]).slice(-29);
+  log.push({k:String(kind).slice(0,12),pts:n(pts),at:Date.now()});
+  return {pendPts:n(cur.pendPts)+n(pts),pendPool:n(cur.pendPool)+n(pool),pendRefPts:n(cur.pendRefPts)+n(refPts),pendLog:log};
+}
 /* Marks an order done and pays the customer ONCE. Points are no longer "1 per 1000 DZD": they are a share of the
    PROFIT of this order (econ.js), and the same amount is added to the customer's reward pool, so a free reward can
    never cost the store more than the store earned. The invited friend's FIRST delivered order also pays the person
@@ -364,7 +417,7 @@ async function completeOrder(orderId,notif,opts){
   const FV=firebase.firestore.FieldValue;
   const e=await ensureEcon();
   if(e._failed)throw new Error('تعذّر قراءة قواعد النقاط — لم يُسلَّم الطلب. أعد المحاولة');
-  /* the owner's "pause points" switch: while it is on the order is delivered normally, but no points, reward pool or referral bonus are paid */
+  /* the owner's "pause points" switch: while it is on the order is delivered normally and the points it earns are COUNTED but held "under review" in users/{uid}.pend* (the customer sees nothing); they are credited when the owner switches the system back on */
   let paused;try{const ms=await db.collection('settings').doc('maintenance').get();paused=ms.exists&&ms.data().pointsOff===true;}catch(er){throw new Error('تعذّر قراءة مفتاح إيقاف النقاط — لم يُسلَّم الطلب. أعد المحاولة');}
   await ensureProds();
   const oref=db.collection('orders').doc(orderId);
@@ -375,7 +428,7 @@ async function completeOrder(orderId,notif,opts){
     if(o.awarded===false&&uid&&uid!=='guest'){   /* only orders created by the new Worker carry awarded:false; older orders were already paid when they were placed */
       uref=db.collection('users').doc(uid);us=await tx.get(uref);
       const u=us.exists?us.data():null;
-      if(!paused&&u&&u.referredBy&&u.referredBy!==uid&&!u.refRewarded&&(Number(o.totalDZD)||0)>=e.refMinOrderDZD){
+      if(u&&u.referredBy&&u.referredBy!==uid&&!u.refRewarded&&(Number(o.totalDZD)||0)>=e.refMinOrderDZD){
         /* fraud engine: no referral bonus when the two accounts are linked (same device / phone / inbox …). Unreadable flag → no bonus (safe side; the order itself is unaffected). */
         let blocked=!!(o.risk&&Array.isArray(o.risk.why)&&o.risk.why.some(w=>String(w).split(':')[0]==='ref_link'));
         if(!blocked){try{const fz=await tx.get(db.collection('fraud_users').doc(uid));blocked=fz.exists&&fz.data().refBlocked===true;}catch(er){blocked=true;}}
@@ -396,17 +449,19 @@ async function completeOrder(orderId,notif,opts){
       const tier=GQEcon.tierOf(ud);
       const bPP=(Number(ud.boostUntil)||0)>=ots?Math.max(0,Math.floor(Number(ud.boostPP)||0)):0;
       const extra=Math.max(tier.boost,bPP);
-      const pts=paused?0:GQEcon.earnPts(pr.profit,e,extra);
+      const pts=GQEcon.earnPts(pr.profit,e,extra);
       const upd={orders:FV.increment(1),totalSpend:FV.increment(total),lastPurchaseAt:Date.now(),cartAt:0};   /* lastPurchaseAt restarts the 12-month expiry clock and the win-back timer; cartAt:0 ends any "abandoned order" reminder */
       const boostUsed=bPP>tier.boost;   /* it counts as used only if it actually paid more than his tier would have */
       if(boostUsed){upd.boostPP=0;upd.boostUntil=0;}   /* a win-back boost is used once */
       if(!paused){upd.points=FV.increment(pts);upd.rewardPool=FV.increment(pts*e.ptDZD);}
+      else if(pts>0)Object.assign(upd,pendMerge(ud,'order',pts,pts*e.ptDZD,0));   /* held for review: same arithmetic, separate bucket */
       if(notif)upd.notifications=FV.arrayUnion(notif);
       let rp=0;
       if(rs&&rs.exists){
         rp=GQEcon.refPts(pr.profit,e);
         upd.refRewarded=true;
-        tx.update(rref,{points:FV.increment(rp),rewardPool:FV.increment(rp*e.ptDZD),referrals:FV.increment(1),refPoints:FV.increment(rp)});
+        if(paused)tx.update(rref,{...pendMerge(rs.data()||{},'ref',rp,rp*e.ptDZD,rp),referrals:FV.increment(1)});   /* the bonus for the inviter is held too */
+        else tx.update(rref,{points:FV.increment(rp),rewardPool:FV.increment(rp*e.ptDZD),referrals:FV.increment(1),refPoints:FV.increment(rp)});
       }
       tx.update(uref,upd);
       tx.set(db.collection('order_econ').doc(orderId),{orderId,userId:uid,revenue:pr.revenue,cost:pr.cost,profit:pr.profit,estimated:pr.estimated,pts,refPts:rp,paused,tier:tier.id,extraPP:extra,effPct:GQEcon.effEarnPct(e,extra),boostUsed,refUserId:(rs&&rs.exists)?u_ref(us):null,refSkipped,ptDZD:e.ptDZD,earnPct:e.earnPct,refPct:e.refPct,ts:FV.serverTimestamp()});
@@ -962,6 +1017,7 @@ function alarmOpen(){alarmStop();switchTab('orders');try{window.focus();}catch(e
 function orderAlert(id,text,count){
   if(id){if(_alSeen.has(id))return;_alSeen.add(id);}
   const badge=document.getElementById('sbPendingBadge');if(badge)badge.textContent=(parseInt(badge.textContent,10)||0)+(count||1);
+  try{mnSync();}catch(e){}
   if(document.getElementById('tab-orders').classList.contains('on'))loadOrders();
   alarmStart(text);aToast('طلب جديد: '+text,'info',6000);
 }
@@ -1366,8 +1422,8 @@ async function loadSettings2(){
 }
 async function togglePointsOff(){
   const el=document.getElementById('pointsOffMode'),on=el.checked;
-  if(on&&!confirm('إيقاف نظام النقاط؟ لن تُمنح نقاط ولن يستبدل أحد مكافأة حتى تعيد تشغيله، والطلبات التي تُسلَّم أثناء الإيقاف لا تأخذ نقاطاً بأثر رجعي.')){el.checked=false;return;}
-  try{await db.collection('settings').doc('maintenance').set({pointsOff:on},{merge:true});aToast(on?'تم إيقاف نظام النقاط':'تم تشغيل نظام النقاط','ok');}
+  if(on&&!confirm('إيقاف نظام النقاط؟\n• يختفي كل شيء عن النقاط من الموقع.\n• ما يكسبه الزبائن أثناء الإيقاف يُسجَّل «قيد المراجعة» ولا يظهر لهم، ويُعتمد عند إعادة التشغيل.\n• لا استبدال مكافآت حتى تعيد التشغيل.')){el.checked=false;return;}
+  try{await db.collection('settings').doc('maintenance').set({pointsOff:on},{merge:true});aToast(on?'تم إيقاف نظام النقاط وإخفاؤه من الموقع':'تم تشغيل نظام النقاط — يُعتمد المعلّق تلقائياً','ok');if(!on&&typeof ecoPendSettleAll==='function')setTimeout(()=>{ecoPendSettleAll(true);},17000);}
   catch(e){el.checked=!on;aToast('تعذّر الحفظ: '+errCode(e),'err');}
   try{qsLoad();}catch(e){}
 }
