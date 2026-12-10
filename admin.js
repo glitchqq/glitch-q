@@ -119,6 +119,7 @@ function switchTab(name){
   document.getElementById(`tab-${name}`)?.classList.add('on');
   document.querySelectorAll('.sb-item').forEach(i=>{if(i.getAttribute('onclick')?.includes(`'${name}'`))i.classList.add('on');});
   document.getElementById('topbarTitle').textContent=TAB_TITLES[name]||name;
+  document.querySelectorAll('#mnav button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===name));
   if(name==='dashboard')setTimeout(vzRedraw,30);
   if(name==='orders')loadOrders();
   if(name==='settings')pushRefresh();
@@ -173,6 +174,7 @@ async function loadDashboard(){
     document.getElementById('sbReportBadge').textContent=reportsSnap.size;
     try{frSidebar(orders);}catch(e){}
     window._dash={orders,users:custDocs.map(d=>({id:d.id,...d.data()}))};   /* feeds the quick-search palette and the charts */
+    try{renderAttention(orders,window._dash.users,reportsSnap.size);mnSync();}catch(e){console.error('attention',e);}
     try{renderInsights(orders,window._dash.users);}catch(e){console.error('insights',e);}
     // Recent orders
     const recent=orders.sort((a,b)=>(b.ts?.seconds||0)-(a.ts?.seconds||0)).slice(0,5);
@@ -196,6 +198,45 @@ async function loadDashboard(){
   }catch(e){console.error('Dashboard error:',e);}
 }
 
+/* ══ HOME: greeting + «what needs you now» + phone bottom bar ══ */
+let _attnLast=null;const _attnX={claims:0};
+function mnSync(){const n=parseInt(document.getElementById('sbPendingBadge')?.textContent,10)||0,b=document.getElementById('mnPend');if(b){b.textContent=n>99?'99+':n;b.style.display=n?'':'none';}}
+function attnGo(tab,f){
+  if(tab==='orders'&&f){currentOrderFilter=f;document.querySelectorAll('#tab-orders .filter-btn').forEach(b=>b.classList.toggle('on',(b.getAttribute('onclick')||'').includes("'"+f+"'")));}
+  switchTab(tab);
+}
+/* the extra counters that arrive later from another loader (e.g. waiting reward claims) */
+function attnSet(k,n){_attnX[k]=Number(n)||0;if(_attnLast)renderAttention(_attnLast.orders,_attnLast.users,_attnLast.reports);}
+function renderAttention(orders,users,reports){
+  _attnLast={orders,users,reports};
+  const g=document.getElementById('attnGrid');if(!g)return;
+  const cnt=f=>orders.filter(f).length;
+  const pend=cnt(o=>o.status==='pending'),proc=cnt(o=>o.status==='processing');
+  const held=cnt(o=>o.hold===true&&(o.status==='pending'||o.status==='processing'));
+  const noRcpt=cnt(o=>o.status==='pending'&&o.paymentMethod==='baridimob'&&!o.hasReceipt);
+  const pendPts=users.filter(u=>(Number(u.pendPts)||0)>0||(Number(u.pendRefPts)||0)>0).length;
+  const items=[
+    [held,'طلبات محجوزة للمراجعة (احتيال)','fa-hand','red','abuse',''],
+    [pend,'طلبات تنتظر المراجعة','fa-hourglass-half','gold','orders','pending'],
+    [proc,'طلبات قيد المعالجة — بانتظار الكود','fa-gear','blue','orders','processing'],
+    [noRcpt,'طلبات BaridiMob بلا وصل مرفق','fa-receipt','orange','orders','pending'],
+    [reports||0,'بلاغات مفتوحة','fa-flag','red','reports',''],
+    [_attnX.claims,'مكافآت استبدلها الزبائن','fa-gift','gold','economy',''],
+    [pendPts,'عملاء لديهم نقاط تحت المراجعة','fa-hourglass-start','blue','economy','']
+  ].filter(x=>x[0]>0);
+  g.innerHTML=items.length?items.map(([n,l,ic,tone,tab,f])=>`<button type="button" class="attn-it ${tone==='gold'?'':tone}" onclick="attnGo('${tab}','${f}')"><span class="attn-ic"><i class="fa-solid ${ic}"></i></span><span class="attn-tx"><span class="attn-n">${n.toLocaleString('en-US')}</span><span class="attn-l">${l}</span></span><i class="fa-solid fa-chevron-left attn-go"></i></button>`).join(''):`<div class="attn-ok"><i class="fa-solid fa-circle-check"></i> كل شيء تحت السيطرة — لا يوجد شيء ينتظرك الآن</div>`;
+  /* greeting + today's numbers */
+  const t0=new Date();t0.setHours(0,0,0,0);const since=t0.getTime();
+  const today=orders.filter(o=>(o.ts?.seconds||0)*1000>=since);
+  const todayRev=today.filter(o=>o.status==='done').reduce((a,o)=>a+(o.totalDZD||0),0);
+  const h=new Date().getHours(),hi=h<12?'صباح الخير':h<18?'طاب يومك':'مساء الخير';
+  const nm=(document.getElementById('sbAdminName')?.textContent||'').trim().split(/\s+/)[0];
+  const T=document.getElementById('helloTitle'),S=document.getElementById('helloSub'),K=document.getElementById('helloKpi');
+  if(T)T.textContent=hi+(nm&&nm!=='Admin'?' '+nm:'')+' 👋';
+  if(S)S.textContent=pend?`لديك ${pend.toLocaleString('en-US')} ${pend===1?'طلب':'طلبات'} بانتظار المراجعة.`:'لا توجد طلبات معلّقة — كل شيء هادئ.';
+  if(K)K.innerHTML=`<div><b>${today.length.toLocaleString('en-US')}</b><span>طلبات اليوم</span></div><div><b>${todayRev.toLocaleString('en-US')}</b><span>دج مؤكدة اليوم</span></div><div><b>${(users.length||0).toLocaleString('en-US')}</b><span>عملاء</span></div>`;
+}
+
 /* ══ ORDERS ══ */
 async function loadOrders(){
   const el=document.getElementById('ordersList');el.innerHTML=loading();
@@ -207,11 +248,15 @@ function loadMoreOrders(){ordersLoaded+=20;loadOrders();}
 function renderOrders(){
   const el=document.getElementById('ordersList');el.innerHTML='';
   const q=(document.getElementById('orderSearch')?.value||'').toLowerCase();
+  /* counters on the filter chips + a one-line summary of what is loaded */
+  {const c={all:allOrders.length,pending:0,processing:0,done:0,rejected:0};allOrders.forEach(o=>{if(c[o.status]!==undefined)c[o.status]++;else c.rejected++;});
+   Object.keys(c).forEach(k=>{const e=document.getElementById('ofc-'+k);if(e)e.textContent=c[k];});
+   const sum=document.getElementById('ordSum');if(sum){const rev=allOrders.filter(o=>o.status==='done').reduce((a,o)=>a+(o.totalDZD||0),0);sum.innerHTML=allOrders.length?`<span>المحمَّل: <b>${allOrders.length}</b> طلب</span><span>مكتمل: <b>${rev.toLocaleString('en-US')}</b> دج</span>`:'';}}
   let filtered=allOrders.filter(o=>currentOrderFilter==='all'||o.status===currentOrderFilter);
   if(q)filtered=filtered.filter(o=>(o.id||'').toLowerCase().includes(q)||(o.product||'').toLowerCase().includes(q)||(o.receiveContact||'').toLowerCase().includes(q));
   if(!filtered.length){el.innerHTML=empty('لا توجد طلبات');return;}
   filtered.forEach(o=>{
-    const card=document.createElement('div');card.className='adm-card';
+    const card=document.createElement('div');card.className='adm-card';card.dataset.st=['pending','processing','done'].includes(o.status)?o.status:'rejected';
     const sc=o.status==='done'?'badge-done':o.status==='pending'?'badge-pend':o.status==='processing'?'badge-proc':'badge-rej';
     const stxt=STATUS_AR[o.status]||'مرفوض';
     card.innerHTML=`
@@ -972,6 +1017,7 @@ function alarmOpen(){alarmStop();switchTab('orders');try{window.focus();}catch(e
 function orderAlert(id,text,count){
   if(id){if(_alSeen.has(id))return;_alSeen.add(id);}
   const badge=document.getElementById('sbPendingBadge');if(badge)badge.textContent=(parseInt(badge.textContent,10)||0)+(count||1);
+  try{mnSync();}catch(e){}
   if(document.getElementById('tab-orders').classList.contains('on'))loadOrders();
   alarmStart(text);aToast('طلب جديد: '+text,'info',6000);
 }

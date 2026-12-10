@@ -248,6 +248,7 @@ async function renderInsights(orders,users){
   try{
     const c=await db.collection('reward_claims').where('status','==','pending').limit(50).get();
     const b=document.getElementById('sbClaimBadge');if(b){b.textContent=c.size;b.style.display=c.size?'':'none';}
+    try{attnSet('claims',c.size);}catch(_){}
     if(c.size)box.insertAdjacentHTML('afterbegin',`<button class="ins-it warn" onclick="switchTab('economy')"><i class="fa-solid fa-gift"></i><span><b>${c.size}</b> مكافأة استبدلها زبائن وتنتظر التسليم</span></button>`);
   }catch(_){}
   ecoProbeRules().then(res=>{const bad=res.filter(x=>x.open===true);if(bad.length)box.insertAdjacentHTML('afterbegin',`<button class="ins-it err" onclick="switchTab('economy')"><i class="fa-solid fa-lock-open"></i><span><b>قاعدة البيانات مفتوحة للقراءة العامة:</b> ${bad.map(x=>esc(x.label)).join('، ')} — انشر قواعد Firestore المقترحة (SECURITY.md)</span></button>`);});
