@@ -1206,6 +1206,11 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
             <button id="diagRun" onclick="diagRun()" class="btn btn-c"><i class="fa-solid fa-stethoscope"></i> افحص الآن</button>
             <button id="diagMail" onclick="diagMail()" class="btn btn-o"><i class="fa-solid fa-envelope-circle-check"></i> أرسل إيميل تجريبي إلى بريدي</button>
             <button id="diagReset" onclick="diagReset()" class="btn btn-o"><i class="fa-solid fa-key"></i> اختبر «نسيت كلمة المرور» الحقيقي</button>
+            <button id="diagAi" onclick="diagAi()" class="btn btn-o"><i class="fa-solid fa-wand-magic-sparkles"></i> اختبر المساعد الذكي</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px;align-items:center">
+            <input type="email" id="diagWhoEmail" class="adm-inp" dir="ltr" autocomplete="off" placeholder="بريد زبون لا يصله الرابط: name@gmail.com" style="flex:1;min-width:200px;margin:0" onkeydown="if(event.key==='Enter')diagWho()">
+            <button id="diagWho" onclick="diagWho()" class="btn btn-o"><i class="fa-solid fa-magnifying-glass"></i> لماذا لا يصله الرابط؟</button>
           </div>
           <div id="diagBody"></div>
         </div>

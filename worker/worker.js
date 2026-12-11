@@ -1362,7 +1362,10 @@ async function handleAdminPush(request, env, cors) {
      • Anthropic API: secret  ANTHROPIC_API_KEY  (paid per use, best Arabic; AI_MODEL optional)
    Cost guards: 12 drafts a minute, AI_DAILY_MAX a day (default 40, hard ceiling 200), brief ≤ 1500 characters.
 ═══════════════════════════════════════ */
-const AI_DEFAULT_CF_MODEL = '@cf/google/gemma-3-12b-it';
+/* Cloudflare retires models on a schedule (gemma-3-12b-it was switched off on 30 May 2026: every call answered 410 / error 5028).
+   The first one that answers is used; AI_MODEL (a Worker variable) is tried first when the owner sets it. All three are available on the free plan. */
+const AI_DEFAULT_CF_MODEL = '@cf/google/gemma-4-26b-a4b-it';
+const AI_CF_FALLBACKS = ['@cf/zai-org/glm-4.7-flash', '@cf/qwen/qwen3.8-27b'];
 const AI_DEFAULT_CLAUDE_MODEL = 'claude-haiku-5-5';
 const AI_BRIEF_MAX = 1500, AI_CURRENT_MAX = 6000;
 const aiProvider = env => (env.ANTHROPIC_API_KEY ? 'anthropic' : (env.AI && typeof env.AI.run === 'function') ? 'workers-ai' : '');
@@ -1417,25 +1420,51 @@ function aiParse(text, kind, info) {
   if (r.head.length < 3 || r.body.length < 15) return null;
   return r;
 }
+/* text out of any of the shapes Workers AI answers with (plain {response}, OpenAI-style choices, content as a string or as parts) */
+function aiTextOf(r) {
+  const part = c => typeof c === 'string' ? c : Array.isArray(c) ? c.map(x => (x && typeof x.text === 'string') ? x.text : '').join('') : '';
+  if (typeof r === 'string') return r;
+  if (!r || typeof r !== 'object') return '';
+  if (typeof r.response === 'string') return r.response;
+  if (r.result && typeof r.result.response === 'string') return r.result.response;
+  if (Array.isArray(r.choices) && r.choices[0] && r.choices[0].message) return part(r.choices[0].message.content);
+  return '';
+}
+/* what Cloudflare said, shortened and stripped to plain text (only the owner ever sees it) */
+const aiWhy = e => String(e && e.message != null ? e.message : e).replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').slice(0, 160);
 async function aiRun(env, system, user, maxTokens) {
   const prov = aiProvider(env);
+  const tried = [];
   try {
     if (prov === 'anthropic') {
       const model = String(env.AI_MODEL || AI_DEFAULT_CLAUDE_MODEL);
       const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] }) });
-      if (!r.ok) return { ok: false, status: r.status };
+      if (!r.ok) return { ok: false, status: r.status, why: 'anthropic ' + r.status, tried: [{ model, why: String(r.status) }] };
       const j = await r.json().catch(() => null);
       const text = j && Array.isArray(j.content) ? j.content.filter(c => c && c.type === 'text').map(c => c.text).join('') : '';
-      return text ? { ok: true, text, provider: prov, model } : { ok: false, status: 502 };
+      return text ? { ok: true, text, provider: prov, model, tried } : { ok: false, status: 502, why: 'empty answer', tried: [{ model, why: 'empty' }] };
     }
     if (prov === 'workers-ai') {
-      const model = String(env.AI_MODEL || AI_DEFAULT_CF_MODEL);
-      const r = await env.AI.run(model, { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: maxTokens, temperature: 0.7 });
-      const text = typeof r === 'string' ? r : r && typeof r.response === 'string' ? r.response : r && r.result && typeof r.result.response === 'string' ? r.result.response : r && Array.isArray(r.choices) && r.choices[0] && r.choices[0].message ? String(r.choices[0].message.content || '') : '';
-      return text ? { ok: true, text, provider: prov, model } : { ok: false, status: 502 };
+      const models = [...new Set([env.AI_MODEL, AI_DEFAULT_CF_MODEL, ...AI_CF_FALLBACKS].map(m => String(m || '').trim()).filter(Boolean))];
+      let last = 'no model answered';
+      for (const model of models) {
+        try {
+          const input = { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: maxTokens, temperature: 0.7 };
+          if (/gemma-4/.test(model)) input.chat_template_kwargs = { enable_thinking: false };   // a draft needs the answer, not the model's private reasoning eating the token budget
+          const text = aiTextOf(await env.AI.run(model, input)).trim();
+          if (text) return { ok: true, text, provider: prov, model, tried };
+          last = 'empty answer'; tried.push({ model, why: last });
+        } catch (e) {
+          last = aiWhy(e); tried.push({ model, why: last });
+          console.error('AI_FAIL ' + model + ' ' + last);
+          // the free daily allowance is shared by every model, and an oversized request is oversized for all: trying the next one cannot help
+          if (/\b(3036|3006)\b|daily free allocation|too large/i.test(last)) return { ok: false, status: 429, why: last, tried, limit: /3036|daily free/i.test(last) };
+        }
+      }
+      return { ok: false, status: 502, why: last, tried };
     }
-  } catch (e) { console.error('AI_FAIL ' + prov + ' ' + String(e && e.message).slice(0, 120)); return { ok: false, status: 0 }; }
-  return { ok: false, status: 503, none: true };
+  } catch (e) { console.error('AI_FAIL ' + prov + ' ' + aiWhy(e)); return { ok: false, status: 0, why: aiWhy(e), tried }; }
+  return { ok: false, status: 503, none: true, tried };
 }
 async function handleAdminAiDraft(request, env, cors) {
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
@@ -1461,7 +1490,7 @@ async function handleAdminAiDraft(request, env, cors) {
   }
   const user = 'Task from the owner:\n<brief>\n' + brief + '\n</brief>' + (current ? '\n\nCurrent draft the owner wants you to work from:\n<draft>\n' + current + '\n</draft>' : '');
   const res = await aiRun(env, aiSystem(kind, lang), user, kind === 'notice' ? 400 : 1600);
-  if (!res.ok) return json({ error: res.none ? 'ai_not_configured' : 'ai_failed', status: res.status || 0 }, res.none ? 503 : 502, cors);
+  if (!res.ok) return json({ error: res.none ? 'ai_not_configured' : res.limit ? 'ai_quota' : 'ai_failed', status: res.status || 0, why: String(res.why || '').slice(0, 160), tried: (res.tried || []).slice(0, 4) }, res.none ? 503 : 502, cors);   // owner-only endpoint: the real reason is shown instead of a vague sentence
   const info = {};
   const p = aiParse(res.text, kind, info);
   if (!p) return json({ error: 'ai_bad_output' }, 502, cors);
@@ -1509,6 +1538,29 @@ async function handleAdminDiag(request, env, cors) {
     const r = await sendBrevo(env, { kind: 'reset', to, subject: 'إعادة تعيين كلمة المرور | Glitch Q', html: buildResetEmail(made.link), text: buildResetText(made.link) });
     steps.brevo = { ok: r.ok, status: r.status || 0, why: r.ok ? '' : String(r.detail || r.why || '').slice(0, 140) };
     return json({ ok: r.ok, failedAt: r.ok ? '' : 'brevo', steps, to: maskEmail(to) }, 200, cors);
+  }
+  if (act === 'aitest') {
+    // one tiny real call through the same chain the drafts use, saying which model answered or why each one refused
+    if (hit('adiag-ai', 6, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+    if (!aiProvider(env)) return json({ ok: false, none: true }, 200, cors);
+    const r = await aiRun(env, 'Reply with the single word: OK', 'ping', 12);
+    return json({ ok: !!r.ok, provider: aiProvider(env), model: r.model || '', limit: !!r.limit, why: r.ok ? '' : String(r.why || '').slice(0, 160), tried: (r.tried || []).slice(0, 4) }, 200, cors);
+  }
+  if (act === 'resetwho') {
+    // WHY does the reset mail not reach one address? Asks Firebase and the one-inbox registry. Owner only; nothing is sent or changed.
+    if (hit('adiag-who', 20, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+    const em = String(body.email || '').trim().toLowerCase().slice(0, 254);
+    if (!RE_EMAIL.test(em)) return json({ error: 'Invalid email' }, 400, cors);
+    const t = await getAdminToken(env).catch(() => null);
+    if (!t) return json({ ok: false, failedAt: 'token' }, 200, cors);
+    const lk = await fbLookupByEmail(env, t, em);
+    let reg = null;
+    try { const k = await fsGet(env, `email_keys/${await emailKeyId(em)}`); if (k.exists) reg = { email: String(k.data.email || '').toLowerCase().slice(0, 254), uid: String(k.data.uid || '') }; } catch { /* shown as "not in the registry" */ }
+    const regLk = reg && reg.email && reg.email !== em ? await fbLookupByEmail(env, t, reg.email) : null;
+    let profile = null;
+    const uid = (lk.ok && lk.exists && lk.uid) || (reg && reg.uid) || '';
+    if (uid) { try { profile = (await fsGet(env, `users/${uid}`)).exists; } catch { profile = null; } }
+    return json({ ok: true, email: em, lookup: lk, registry: reg, registryLookup: regLk, profile }, 200, cors);
   }
   if (act !== 'run') return json({ error: 'Unknown action' }, 400, cors);
 
@@ -2538,7 +2590,7 @@ function maskEmail(e) {
   const [u, d] = String(e).split('@');
   return (u.length <= 2 ? u[0] + '*' : u.slice(0, 2) + '***') + '@' + d;
 }
-const WORKER_V = 20;
+const WORKER_V = 21;
 const MAIL_FROM = { name: 'Glitch Q', email: 'glitchq1q@gmail.com' };
 // A rolling record of the last 40 mails (mail_log/recent — owner/Worker only by the catch-all rule): kind, ok, Brevo's status, a short reason,
 // a MASKED address. It is what the owner reads in the panel's "System check" when "the mail did not arrive". Best effort: never throws.
@@ -3067,8 +3119,8 @@ async function handleResetPassword(request, env, cors) {
   // per-IP cap so the endpoint cannot be used to flood someone's inbox or burn the mail quota
   if (hit('rst:' + clientIp(request), 5, 600000)) return json({ ok: true }, 200, cors);
 
-  // Rate limit: 1 reset per email per 2 minutes
-  const resetKey = `reset_${email}`;
+  // Rate limit: 1 reset per inbox per 2 minutes (a.b@gmail.com, ab@gmail.com and ab+x@gmail.com are ONE inbox: they share the allowance)
+  const resetKey = `reset_${canonEmail(email)}`;
   const now = Date.now();
   const lastReset = resetStore.get(resetKey);
   if (lastReset && now - lastReset < 2 * 60 * 1000) {
@@ -3076,7 +3128,7 @@ async function handleResetPassword(request, env, cors) {
   }
   resetStore.set(resetKey, now);
   // durable per-address limit (the in-memory one above resets whenever the Worker instance changes)
-  const durKey = 'reset_' + (await sha256Hex(email)).slice(0, 40);
+  const durKey = 'reset_' + (await sha256Hex(canonEmail(email))).slice(0, 40);
   // a failure on OUR side (no Google token, Firebase error, mail provider down) must not use up the customer's allowance: the attempt is given back
   const giveBack = async () => { resetStore.delete(resetKey); await dRefund(env, durKey); };
   if (await dHit(env, durKey, RESET_PER_EMAIL.max, RESET_PER_EMAIL.windowSec)) {
@@ -3100,10 +3152,28 @@ async function handleResetPassword(request, env, cors) {
     await giveBack();
     return json({ ok: true, fallback: true }, 200, cors);
   }
+  let target = email;    // the address the mail really goes to
+  if (!made.ok && /EMAIL_NOT_FOUND|USER_NOT_FOUND|NO_LINK/.test(made.why)) {
+    // Firebase has no account under THIS spelling. Gmail ignores dots and +tags, so the customer may simply have typed his inbox differently from how he signed up:
+    // the one-inbox registry remembers the spelling the account was created with. The mail goes to that address, which is the same mailbox the customer typed.
+    try {
+      const k = await fsGet(env, `email_keys/${await emailKeyId(email)}`);
+      const alt = k.exists ? String(k.data.email || '').toLowerCase() : '';
+      if (alt && alt !== email && RE_EMAIL.test(alt) && canonEmail(alt) === canonEmail(email)) {
+        const m2 = await resetLinkFor(env, adminToken, alt);
+        if (m2.ok) { made = m2; target = alt; }
+      }
+    } catch (e) { console.error('reset alias lookup:', String(e && e.message).slice(0, 80)); }
+  }
   if (!made.ok) {
     // an address that has no account is normal and must stay invisible to the caller; anything else is a setup problem the owner has to see
-    const unknown = /EMAIL_NOT_FOUND|USER_NOT_FOUND/.test(made.why);
-    await mailLog(env, 'reset', false, made.status || 0, unknown ? 'no account for this address' : 'firebase: ' + made.why, maskEmail(email));
+    let unknown = /EMAIL_NOT_FOUND|USER_NOT_FOUND/.test(made.why);
+    if (!unknown && made.why === 'NO_LINK') {
+      // Firebase answered "ok" but gave no link: with e-mail-enumeration protection that is how it says "no such account". Ask directly to tell it from a real fault.
+      const lk = await fbLookupByEmail(env, adminToken, email).catch(() => null);
+      unknown = !!(lk && lk.ok && !lk.exists);
+    }
+    await mailLog(env, 'reset', false, made.status || 0, unknown ? 'no account under this spelling of the address' : 'firebase: ' + (made.why === 'NO_LINK' ? 'the account exists but Firebase returned no link' : made.why), maskEmail(email));
     if (unknown) return json({ ok: true }, 200, cors);
     await giveBack();
     return json({ ok: true, fallback: true }, 200, cors);
@@ -3113,11 +3183,11 @@ async function handleResetPassword(request, env, cors) {
   if (await dHit(env, 'resetmail_' + dzDay(), RESET_MAILS_PER_DAY, 90000)) { console.error('RESET_DAILY_CAP_REACHED'); await mailLog(env, 'reset', false, 429, 'limit: daily reset-mail cap reached', maskEmail(email)); return json({ ok: true }, 200, cors); }
 
   // Send via Brevo — the shared sender logs the outcome (kind "reset") so a refused mail is visible to the owner
-  const sent = await sendBrevo(env, { kind: 'reset', to: email, subject: 'إعادة تعيين كلمة المرور | Glitch Q', html: buildResetEmail(made.link), text: buildResetText(made.link) });
+  const sent = await sendBrevo(env, { kind: 'reset', to: target, subject: 'إعادة تعيين كلمة المرور | Glitch Q', html: buildResetEmail(made.link), text: buildResetText(made.link) });
   if (!sent.ok) {
     // the branded mail could not leave: let Firebase send its own plainer mail so the customer is never left without a link
-    const fb = await firebaseOwnMail(env, adminToken, email);
-    await mailLog(env, 'reset', fb, fb ? 200 : 0, fb ? 'sent by Firebase instead (the mail provider refused)' : 'Firebase fallback failed too', maskEmail(email));
+    const fb = await firebaseOwnMail(env, adminToken, target);
+    await mailLog(env, 'reset', fb, fb ? 200 : 0, fb ? 'sent by Firebase instead (the mail provider refused)' : 'Firebase fallback failed too', maskEmail(target));
     if (!fb) await giveBack();
   }
 
@@ -3136,11 +3206,28 @@ async function resetLinkFor(env, token, email) {
   } catch (e) { return { ok: false, status: 0, why: 'network' }; }
   const j = await res.json().catch(() => ({}));
   const why = String((j && j.error && (j.error.message || j.error.status)) || res.status).slice(0, 100);
-  if (!res.ok || !j.oobLink) return { ok: false, status: res.status, why };
+  if (!res.ok) return { ok: false, status: res.status, why };
+  if (!j.oobLink) return { ok: false, status: res.status, why: 'NO_LINK' };
   let code = '';
   try { code = new URL(j.oobLink).searchParams.get('oobCode') || ''; } catch { /* below */ }
   if (!code) return { ok: false, status: res.status, why: 'no oobCode in the link' };
   return { ok: true, status: res.status, link: `${MAIL_SITE}reset.html?mode=resetPassword&oobCode=${encodeURIComponent(code)}` };
+}
+// Does a Firebase account exist under this exact address, and what kind? (owner diagnostics and the "no link" check). Nothing is changed.
+async function fbLookupByEmail(env, token, email) {
+  let res;
+  try {
+    res = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${pid(env)}/accounts:lookup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-Goog-User-Project': pid(env) },
+      body: JSON.stringify({ email: [email] }),
+    });
+  } catch { return { ok: false, status: 0, why: 'network' }; }
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) return { ok: false, status: res.status, why: String((j && j.error && (j.error.message || j.error.status)) || res.status).slice(0, 100) };
+  const u = Array.isArray(j.users) && j.users[0];
+  if (!u) return { ok: true, exists: false };
+  return { ok: true, exists: true, uid: String(u.localId || ''), verified: !!u.emailVerified, disabled: !!u.disabled, providers: (Array.isArray(u.providerUserInfo) ? u.providerUserInfo : []).map(x => String(x.providerId || '')).slice(0, 5), created: Number(u.createdAt) || 0, lastLogin: Number(u.lastLoginAt) || 0 };
 }
 // Fallback when our mail provider fails: without returnOobLink Firebase sends its OWN reset mail to the address.
 async function firebaseOwnMail(env, token, email) {
