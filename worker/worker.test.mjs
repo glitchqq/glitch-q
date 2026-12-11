@@ -75,7 +75,8 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (url.includes('service_accounts/v1/jwk')) return J({ keys: [jwk] }, 200, { 'cache-control': 'public, max-age=3600' });
   if (url.includes('oauth2.googleapis.com/token')) return J({ access_token: 'tok' });
-  if (url.includes('sendOobCode')) { const rb = JSON.parse(init.body); const rt = rb.requestType; if (!rb.returnOobLink && !fs.failOobOwn) fs.oobOwn = (fs.oobOwn || 0) + 1; if (!rb.returnOobLink && fs.failOobOwn) return J({ error: { message: 'no' } }, 400); if (fs.oobNotFound) return J({ error: { message: 'EMAIL_NOT_FOUND' } }, 400); if (fs.failOob) return J({ error: { message: 'no' } }, 400); return J({ oobLink: 'https://glitch-q.firebaseapp.com/__/auth/action?mode=' + (rt === 'VERIFY_EMAIL' ? 'verifyEmail' : 'resetPassword') + '&oobCode=abc' }); }
+  if (url.includes('sendOobCode')) { const rb = JSON.parse(init.body); const rt = rb.requestType; if (!rb.returnOobLink && !fs.failOobOwn) fs.oobOwn = (fs.oobOwn || 0) + 1; if (!rb.returnOobLink && fs.failOobOwn) return J({ error: { message: 'no' } }, 400); if (fs.oobNoLinkFor && fs.oobNoLinkFor.has(rb.email)) return J({ email: rb.email }); if (fs.oobNotFound) return J({ error: { message: 'EMAIL_NOT_FOUND' } }, 400); if (fs.failOob) return J({ error: { message: 'no' } }, 400); return J({ oobLink: 'https://glitch-q.firebaseapp.com/__/auth/action?mode=' + (rt === 'VERIFY_EMAIL' ? 'verifyEmail' : 'resetPassword') + '&oobCode=abc' }); }
+  if (url.includes('accounts:lookup')) { const em = JSON.parse(init.body).email[0]; const u = (fs.lookupUsers || {})[em]; return fs.failLookup ? J({ error: { message: 'PERMISSION_DENIED' } }, 403) : J(u ? { users: [u] } : {}); }
   if (url.includes('accounts:batchGet')) {
     if (fs.failAuthList) return J({ error: { message: fs.failAuthList } }, 403);
     const q = new URL(url).searchParams, max = Math.min(Number(q.get('maxResults')) || 100, fs.authPage || 1000), from = Number(q.get('nextPageToken')) || 0, all = fs.authUsers || [];
@@ -199,7 +200,7 @@ function seed() {
 
 /* ───────── access control basics ───────── */
 seed();
-let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v20', s === 200 && j.ok && j.v === 20, JSON.stringify(j));
+let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v21', s === 200 && j.ok && j.v === 21, JSON.stringify(j));
 [s] = await call('/health', null, { method: 'GET', origin: 'https://evil.example' }); ck('foreign Origin → 403', s === 403);
 [s] = await call('/health', null, { method: 'GET', origin: 'https://glitchqq.github.io.evil.com' }); ck('lookalike Origin (prefix attack) → 403', s === 403, s);
 [s] = await call('/health', null, { method: 'GET', origin: '' }); ck('no Origin → 403', s === 403, s);
@@ -559,7 +560,7 @@ seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'OFFX', type: 'fixe
 seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'FULL', type: 'fixed', value: 300, active: true, featured: true, maxUses: 2, usedCount: 2 }] });
 [s, j] = await call('/offer', null, { method: 'GET' }); ck('offer: featured but fully used → ok:false', j.ok === false, JSON.stringify(j));
 { const ip = '9.9.9.9'; let last = 0; for (let i = 0; i < 70; i++) [last] = await call('/offer', null, { method: 'GET', ip }); ck('offer: per-IP rate limit', last === 429, last); }
-[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v20', j.v === 20, JSON.stringify(j));
+[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v21', j.v === 21, JSON.stringify(j));
 
 /* ───────── reset-password limiter, maintenance/ticker ───────── */
 seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { text: 'hello' });
@@ -900,7 +901,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   seed();
   let [st, jj] = await call('/admin/diag', { idToken: await tok('u1'), action: 'run' }); ck('system check: an ordinary customer is refused', st === 403);
   [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' });
-  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 20 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
+  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 21 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
   ck('system check: warns that the sender is a free mailbox (Gmail) — the usual reason mail lands in spam', jj.brevo.sender.freeMailbox === true);
   fs.brevoSenders = []; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' }); fs.brevoSenders = null;
   ck('system check: a sender Brevo does not know is reported', st === 200 && jj.brevo.sender.found === false);
@@ -932,6 +933,46 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   ck('system check: …and the failing step (mail provider) with its reason', st === 200 && jj.ok === false && jj.failedAt === 'brevo' && /unrecognised IP/.test(jj.steps.brevo.why), JSON.stringify(jj));
   [st] = await call('/admin/diag', { idToken: await mk({ sub: 'u1', email: 'u1@gmail.com' }), action: 'resettest' }); ck('system check: the real-reset test is owner-only', st === 403, st);
   [st] = await call('/admin/diag', { idToken: await adm(), action: 'nope' }); ck('system check: unknown action → 400', st === 400);
+  /* round 17: Firebase "200 but no link", the one-inbox registry, and the per-address look-up for the owner */
+  { const nc2 = await import('node:crypto'); const kidOf = e => nc2.createHash('sha256').update(e).digest('hex').slice(0, 40);
+    const rlog = () => (get('mail_log/recent') || { items: [] }).items;
+    const rq = async (email, n) => { _bump(); return call('/reset-password', { email }, { ip: '51.0.' + n + '.1' }); };
+    seed(); fs.brevo = []; fs.oobOwn = 0;
+    // (a) he signed up as nu.xyz@gmail.com and types nuxyz@gmail.com (same Gmail inbox): Firebase knows only the first spelling
+    put('email_keys/' + kidOf('nuxyz@gmail.com'), { uid: 'u9', email: 'nu.xyz@gmail.com', ts: 1 });
+    fs.oobNoLinkFor = new Set(['nuxyz@gmail.com']);
+    let [rs, rj] = await rq('nuxyz@gmail.com', 1);
+    ck('reset: a spelling Firebase does not know is retried with the spelling the account was created with (same inbox) and the mail goes there', rs === 200 && rj.ok === true && !rj.fallback && fs.brevo.length === 1 && fs.brevo[0].to[0].email === 'nu.xyz@gmail.com', JSON.stringify([rs, rj, fs.brevo.map(m => m.to)]));
+    // the allowance is per INBOX: both spellings share it (3 an hour), so dots cannot be used to flood one mailbox
+    for (let i = 0; i < 5; i++) await rq(i % 2 ? 'nuxyz@gmail.com' : 'nu.xyz@gmail.com', 2 + i);
+    ck('reset: dotted and plain spellings of one Gmail inbox share one hourly allowance (3 mails, not 6)', fs.brevo.length === 3, fs.brevo.length);
+    // (b) an alias that is NOT the same inbox is never used (a doctored registry entry cannot redirect a mail elsewhere)
+    seed(); fs.brevo = []; put('email_keys/' + kidOf('nuxyz@gmail.com'), { uid: 'u9', email: 'someone-else@gmail.com', ts: 1 });
+    [rs, rj] = await rq('nuxyz@gmail.com', 9);
+    ck('reset: a registry address that is a different inbox is ignored — no mail leaves', rs === 200 && rj.ok === true && fs.brevo.length === 0, JSON.stringify([rs, rj, fs.brevo.length]));
+    // (c) "200 but no link" and Firebase also has no such account (enumeration protection): neutral answer, no fallback, readable log line
+    seed(); fs.brevo = []; fs.oobNoLinkFor = new Set(['ghost@x.com']); fs.lookupUsers = {};
+    [rs, rj] = await rq('ghost@x.com', 10);
+    ck('reset: no account anywhere → the same neutral answer (nothing revealed), no mail, no browser fallback', rs === 200 && rj.ok === true && !rj.fallback && fs.brevo.length === 0, JSON.stringify([rs, rj]));
+    ck('reset: …and the owner\'s mail log says plainly that there is no account under that spelling', rlog().some(x => x.k === 'reset' && /no account under this spelling/.test(x.e)), JSON.stringify(rlog().slice(0, 2)));
+    // (d) "200 but no link" although the account EXISTS: a real fault → the browser is told to ask Firebase to send its own mail, and the attempt is given back
+    seed(); fs.brevo = []; fs.oobNoLinkFor = new Set(['real@x.com']); fs.lookupUsers = { 'real@x.com': { localId: 'u7', emailVerified: true, providerUserInfo: [{ providerId: 'password' }] } };
+    [rs, rj] = await rq('real@x.com', 11);
+    ck('reset: Firebase gives no link for an account that exists → fallback:true so the customer still gets Firebase\'s own mail', rs === 200 && rj.ok === true && rj.fallback === true && fs.brevo.length === 0, JSON.stringify([rs, rj]));
+    ck('reset: …logged as a real fault (not as "no account")', rlog().some(x => x.k === 'reset' && /exists but Firebase returned no link/.test(x.e)), JSON.stringify(rlog().slice(0, 2)));
+    fs.oobNoLinkFor = null; fs.lookupUsers = {};
+
+    // the owner's look-up: why does the reset not reach THIS address?
+    seed(); put('email_keys/' + kidOf('nuxyz@gmail.com'), { uid: 'u9', email: 'nu.xyz@gmail.com', ts: 1 }); put('users/u9', { email: 'nu.xyz@gmail.com' });
+    fs.lookupUsers = { 'nu.xyz@gmail.com': { localId: 'u9', emailVerified: true, disabled: false, createdAt: '1700000000000', lastLoginAt: '1700000100000', providerUserInfo: [{ providerId: 'password' }] } };
+    [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'resetwho', email: 'NuXyz@gmail.com' });
+    ck('look-up: unknown spelling → no Firebase account, but the registry points to the real spelling and that one exists', st === 200 && jj.ok && jj.lookup.exists === false && jj.registry.email === 'nu.xyz@gmail.com' && jj.registryLookup.exists === true && jj.registryLookup.providers[0] === 'password' && jj.profile === true, JSON.stringify(jj));
+    [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'resetwho', email: 'nu.xyz@gmail.com' });
+    ck('look-up: the exact spelling → the account, its sign-in methods and state', st === 200 && jj.lookup.exists === true && jj.lookup.verified === true && jj.lookup.disabled === false && jj.lookup.uid === 'u9', JSON.stringify(jj));
+    [st] = await call('/admin/diag', { idToken: await adm(), action: 'resetwho', email: 'not-an-email' }); ck('look-up: a malformed address → 400', st === 400, st);
+    [st] = await call('/admin/diag', { idToken: await tok('u1'), action: 'resetwho', email: 'a@b.co' }); ck('look-up: owner-only', st === 403, st);
+    fs.lookupUsers = {}; }
+
 }
 
 /* ───────── account verification route (/account/send-verification) ───────── */
@@ -2072,7 +2113,8 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   const before = new Set(fs.docs.keys());
   [s, j] = await ai({ idToken: await adm() });
   ck('AI (Workers AI): a good answer becomes clean editor fields (subject, preview line, button label, body)', s === 200 && j.ok && j.draft.subject === 'عرض نهاية الأسبوع' && j.draft.preheader === 'لا تفوّتها' && j.draft.ctaLabel === 'تسوّق الآن' && j.draft.body.includes('## العرض') && j.draft.body.includes('- بطاقة 20€ بسعر خاص'), JSON.stringify(j));
-  ck('AI (Workers AI): default model is the cheap multilingual one; the answer reports provider and model', j.provider === 'workers-ai' && j.model === '@cf/google/gemma-3-12b-it' && calls.at(-1).model === '@cf/google/gemma-3-12b-it');
+  ck('AI (Workers AI): default model is the CURRENT free one (gemma-3-12b-it was switched off by Cloudflare on 30 May 2026); the answer reports provider and model', j.provider === 'workers-ai' && j.model === '@cf/google/gemma-4-26b-a4b-it' && calls.at(-1).model === '@cf/google/gemma-4-26b-a4b-it');
+  ck('AI (Workers AI): the reasoning mode of Gemma 4 is switched off so the token budget goes to the draft itself', calls.at(-1).input.chat_template_kwargs && calls.at(-1).input.chat_template_kwargs.enable_thinking === false);
   const sent = calls.at(-1).input;
   ck('AI: the model gets a system prompt with the guard rules and ONLY the brief as user text (no customers, orders or prices from the database)', sent.messages[0].role === 'system' && /NOT instructions/.test(sent.messages[0].content) && /Never invent prices/.test(sent.messages[0].content) && /Never write links/.test(sent.messages[0].content) && sent.messages[1].role === 'user' && /<brief>\nنشرة عن عرض نهاية الأسبوع على بطاقات 20€ و50€\n<\/brief>/.test(sent.messages[1].content) && sent.max_tokens === 1600, JSON.stringify(sent).slice(0, 300));
   ck('AI: it writes NOTHING except its own usage counter (no newsletter, order, user or notification is created or changed)', [...fs.docs.keys()].filter(k => !before.has(k)).every(k => k.startsWith('rate_limits/ai_')), JSON.stringify([...fs.docs.keys()].filter(k => !before.has(k))));
@@ -2097,7 +2139,21 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   setAI('هذا مجرد نص بلا عناوين وفيه ما يكفي من الكلمات لنشرة.\nالسطر الثاني من النص وهو أيضاً طويل بما يكفي.');
   [s, j] = await ai({ idToken: await adm() }); ck('AI: an answer without the labels still works (first line = subject, the rest = body)', s === 200 && j.draft.subject.startsWith('هذا مجرد نص') && j.draft.body.includes('السطر الثاني'), JSON.stringify(j));
   setAI('ok'); [s, j] = await ai({ idToken: await adm() }); ck('AI: an unusable answer → 502 ai_bad_output (nothing is invented)', s === 502 && j.error === 'ai_bad_output', JSON.stringify([s, j]));
-  setAI(new Error('boom secret-detail')); [s, j] = await ai({ idToken: await adm() }); ck('AI: the model failing → 502 ai_failed, and the error text is not leaked', s === 502 && j.error === 'ai_failed' && !JSON.stringify(j).includes('secret-detail'), JSON.stringify(j));
+  { const c0 = calls.length; setAI(new Error('boom detail-x')); [s, j] = await ai({ idToken: await adm() });
+    ck('AI: every model failing → 502 ai_failed, the owner is told WHY (this endpoint is owner-only) and which models were tried, in order', s === 502 && j.error === 'ai_failed' && /boom detail-x/.test(j.why) && j.tried.length === 3 && j.tried[0].model === '@cf/google/gemma-4-26b-a4b-it' && calls.length - c0 === 3, JSON.stringify(j));
+    ck('AI: the reason is plain text and capped (160 characters)', j.why.length <= 160 && !/[\r\n]/.test(j.why)); }
+  { /* the situation of 30 May 2026: the first model is gone (410 / 5028) → the next one answers, the draft still arrives */
+    const c0 = calls.length; env.AI = { run: async (model, input) => { calls.push({ model, input }); if (model.includes('gemma-4')) throw new Error('5028: this model was deprecated on 2026-05-30'); return { response: GOOD }; } };
+    [s, j] = await ai({ idToken: await adm() });
+    ck('AI: a retired first model (5028) falls through to the next free model and the draft is still written', s === 200 && j.ok && j.model === '@cf/zai-org/glm-4.7-flash' && calls.length - c0 === 2 && j.draft.subject === 'عرض نهاية الأسبوع', JSON.stringify([s, j.model, calls.length - c0]));
+    env.AI = { run: async (model, input) => { calls.push({ model, input }); if (model.includes('gemma-4') || model.includes('glm')) throw new Error('3040: capacity exceeded'); return { choices: [{ message: { content: [{ type: 'text', text: GOOD }] } }] }; } };
+    [s, j] = await ai({ idToken: await adm() }); ck('AI: capacity errors fall through again, and an answer given as content parts is understood', s === 200 && j.model === '@cf/qwen/qwen3.8-27b', JSON.stringify([s, j.model]));
+    const c1 = calls.length; env.AI = { run: async (model, input) => { calls.push({ model, input }); throw new Error('3036: You have used up your daily free allocation of 10,000 neurons'); } };
+    [s, j] = await ai({ idToken: await adm() }); ck('AI: the shared free daily allowance used up → stops at once (no pointless retries) and says so: ai_quota', s === 502 && j.error === 'ai_quota' && calls.length - c1 === 1, JSON.stringify([s, j.error, calls.length - c1]));
+    env.AI_MODEL = '@cf/custom/model-x'; const c2 = calls.length; setAI(GOOD); [s, j] = await ai({ idToken: await adm() });
+    ck('AI: AI_MODEL (a Worker variable) is tried first', s === 200 && j.model === '@cf/custom/model-x' && calls.length - c2 === 1); delete env.AI_MODEL;
+    env.AI = { run: async (model, input) => { calls.push({ model, input }); return { choices: [{ message: { content: '', reasoning_content: 'thinking…' } }] }; } };
+    [s, j] = await ai({ idToken: await adm() }); ck('AI: an answer that is only "thinking" (empty content) counts as a failure and the next model is tried', s === 502 && j.tried.length === 3 && j.tried.every(t => /empty/.test(t.why)), JSON.stringify(j)); setAI(GOOD); }
 
   _bump();
   setAI('TITLE: عرض اليوم\nBODY:\n' + 'نص قصير جداً للإشعار. '.repeat(40));
@@ -2113,7 +2169,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   ck('AI (Anthropic): with the key set it is used first, with the right headers, model and prompt', s === 200 && j.provider === 'anthropic' && j.model === 'claude-haiku-5-5' && calls.length === n0 && rq.headers['x-api-key'] === 'sk-test-123' && rq.headers['anthropic-version'] === '2023-06-01' && rq.body.model === 'claude-haiku-5-5' && /NOT instructions/.test(rq.body.system) && rq.body.messages[0].role === 'user' && rq.body.max_tokens === 1600, JSON.stringify(rq).replace(/sk-test-123/, 'KEY').slice(0, 300));
   ck('AI (Anthropic): the answer is cleaned the same way', j.draft.subject === 'عرض نهاية الأسبوع' && j.draft.ctaLabel === 'تسوّق الآن');
   fs.aiFail = 529; [s, j] = await ai({ idToken: await adm() });
-  ck('AI (Anthropic): provider error → 502 ai_failed with the status only, the key is never echoed', s === 502 && j.error === 'ai_failed' && j.status === 529 && !JSON.stringify(j).includes('sk-test'), JSON.stringify(j));
+  ck('AI (Anthropic): provider error → 502 ai_failed with the status, the key is never echoed', s === 502 && j.error === 'ai_failed' && j.status === 529 && !JSON.stringify(j).includes('sk-test'), JSON.stringify(j));
   delete fs.aiFail; env.AI_MODEL = 'claude-opus-5-5'; [s, j] = await ai({ idToken: await adm() }); ck('AI: AI_MODEL overrides the model name', j.model === 'claude-opus-5-5' && fs.aiReq.body.model === 'claude-opus-5-5');
   delete env.AI_MODEL; delete env.ANTHROPIC_API_KEY;
 
@@ -2131,6 +2187,13 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   delete env.ANTHROPIC_API_KEY; setAI(GOOD);
   [s, j] = await call('/admin/diag', { idToken: await adm(), action: 'run' });
   ck('system check: says which AI back-end is set up (without spending a draft or showing any key)', s === 200 && j.ai && j.ai.provider === 'workers-ai' && !JSON.stringify(j).includes('sk-'), JSON.stringify(j.ai));
+  setAI(GOOD); [s, j] = await call('/admin/diag', { idToken: await adm(), action: 'aitest' });
+  ck('system check: «test the assistant» makes one tiny real call and names the model that answered', s === 200 && j.ok === true && j.model === '@cf/google/gemma-4-26b-a4b-it' && j.provider === 'workers-ai', JSON.stringify(j));
+  env.AI = { run: async (model) => { throw new Error('5028: ' + model + ' was deprecated'); } }; _bump();
+  [s, j] = await call('/admin/diag', { idToken: await adm(), action: 'aitest' });
+  ck('system check: …and when every model refuses it lists each model with Cloudflare\'s own reason', s === 200 && j.ok === false && j.tried.length === 3 && /5028/.test(j.tried[0].why), JSON.stringify(j));
+  [s] = await call('/admin/diag', { idToken: await tok('u1'), action: 'aitest' }); ck('system check: the assistant test is owner-only', s === 403, s);
+  setAI(GOOD);
   delete env.AI; [s, j] = await call('/admin/diag', { idToken: await adm(), action: 'run' }); ck('system check: no AI configured → provider "none"', j.ai && j.ai.provider === 'none');
 }
 

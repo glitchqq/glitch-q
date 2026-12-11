@@ -507,7 +507,7 @@ window.nlDirty=nlDirty;window.nlPreview=nlPreview;window.nlTest=nlTest;window.nl
 /* ══ AI writing assistant (Worker /admin/ai/draft, owner only) ══
    It only PROPOSES text: the answer is put into the editor's fields and nothing is sent or saved. A new text is a new campaign, so the
    «send a test first» rule applies to it as to anything the owner types. Messages are written with textContent (nothing from the server becomes markup). */
-const AI_ERR={ai_not_configured:'المساعد غير مُفعّل بعد. في Cloudflare ← Workers ← glitchq-proxy ← Settings ← Bindings ← Add ← Workers AI، وسمِّ المتغيّر AI (مجاني ضمن حدّ يومي) — أو أضف سرّاً باسم ANTHROPIC_API_KEY لجودة أعلى (مدفوع بالاستخدام). ثم انشر الـWorker من جديد.',ai_daily_limit:'بلغت الحدّ اليومي للمسودات. جرّب غداً أو ارفع AI_DAILY_MAX في إعدادات الـWorker.','Too many requests':'محاولات كثيرة، انتظر دقيقة.',ai_failed:'تعذّر على الذكاء الاصطناعي الرد الآن. أعد المحاولة بعد قليل.',ai_bad_output:'جاءت إجابة غير صالحة. أعد المحاولة أو غيّر الوصف قليلاً.','Brief too short':'الوصف قصير جداً.',Forbidden:'غير مصرح'};
+const AI_ERR={ai_not_configured:'المساعد غير مُفعّل بعد. في Cloudflare ← Workers ← glitchq-proxy ← Settings ← Bindings ← Add ← Workers AI، وسمِّ المتغيّر AI (مجاني ضمن حدّ يومي) — أو أضف سرّاً باسم ANTHROPIC_API_KEY لجودة أعلى (مدفوع بالاستخدام). ثم انشر الـWorker من جديد.',ai_daily_limit:'بلغت الحدّ اليومي للمسودات. جرّب غداً أو ارفع AI_DAILY_MAX في إعدادات الـWorker.','Too many requests':'محاولات كثيرة، انتظر دقيقة.',ai_failed:'تعذّر على الذكاء الاصطناعي الرد الآن. أعد المحاولة بعد قليل.',ai_quota:'استهلكتَ الحصة المجانية اليومية لـWorkers AI (10,000 وحدة). تتجدد تلقائياً عند منتصف الليل بتوقيت UTC (الواحدة صباحاً في الجزائر). للاستمرار الآن أضف السر ANTHROPIC_API_KEY في الـWorker.',ai_bad_output:'جاءت إجابة غير صالحة. أعد المحاولة أو غيّر الوصف قليلاً.','Brief too short':'الوصف قصير جداً.',Forbidden:'غير مصرح'};
 function aiSay(id,text,cls){const el=document.getElementById(id);if(!el)return;el.className='ai-msg'+(cls?' '+cls:'');el.textContent=text;}
 async function aiDraft(kind){
   kind=kind==='notice'?'notice':'newsletter';
@@ -524,7 +524,12 @@ async function aiDraft(kind){
   }
   btn.disabled=true;aiSay(P.m,'جاري الكتابة… (قد يستغرق حتى نصف دقيقة)');
   const r=await adminWk('/admin/ai/draft',payload);btn.disabled=false;
-  if(!r.ok||!r.data||!r.data.draft){aiSay(P.m,AI_ERR[r.data&&r.data.error]||(r.status?'تعذّر: خطأ '+r.status:'تعذّر الاتصال بالخادم'),'bad');return;}
+  if(!r.ok||!r.data||!r.data.draft){
+    const e=r.data&&r.data.error;let t=AI_ERR[e]||(r.status?'تعذّر: خطأ '+r.status:'تعذّر الاتصال بالخادم');
+    /* the Worker (owner-only endpoint) says WHICH model refused and why: show it so the cause is never a guess */
+    if(e==='ai_failed'&&r.data.why)t+=' — السبب: '+String(r.data.why).slice(0,160);
+    if(e==='ai_failed'&&r.status===502&&!r.data.why&&!r.data.tried)t+=' (إن استمر الخطأ فالـWorker المنشور قديم: الصق أحدث worker.js ثم اضغط «اختبر المساعد الذكي» في فحص النظام)';
+    aiSay(P.m,t,'bad');return;}
   const d=r.data.draft,w=Array.isArray(r.data.warnings)?r.data.warnings:[],notes=[];
   if(kind==='newsletter'){
     document.getElementById('nlSubject').value=d.subject||'';document.getElementById('nlPre').value=d.preheader||'';document.getElementById('nlBody').value=d.body||'';
@@ -602,7 +607,7 @@ async function retRun(dry){
 async function nlClean(){
   const b=document.getElementById('nlCleanBtn');if(b)b.disabled=true;
   const r=await nlPost('clean');if(b)b.disabled=false;
-  if(!r.ok){aToast(r.error||'تعذّر التنظيف (تأكد من نشر Worker v20)','err');return;}
+  if(!r.ok){aToast(r.error||'تعذّر التنظيف (تأكد من نشر Worker v21)','err');return;}
   aToast(r.removed?`تم حذف ${r.removed} تكرار — الباقي ${r.after} مشترك`:'لا يوجد تكرار — القائمة نظيفة','ok');
   if(typeof loadNewsletter==='function')loadNewsletter();
 }
@@ -613,7 +618,7 @@ function dgRow(kind,title,fix){const ic=kind==='ok'?'circle-check':kind==='warn'
 function dgAgo(ms){if(!ms)return '—';const m=Math.round((Date.now()-ms)/60000);if(m<1)return 'الآن';if(m<60)return 'قبل '+m+' دقيقة';const h=Math.round(m/60);if(h<48)return 'قبل '+h+' ساعة';return 'قبل '+Math.round(h/24)+' يوماً';}
 function diagHtml(d){
   const rows=[];
-  rows.push(d.v>=20?dgRow('ok','نسخة الـWorker المنشورة: v'+esc(d.v)):dgRow('bad','نسخة الـWorker قديمة (v'+esc(d.v)+')','الصق ملف worker.js الجديد في Cloudflare ثم Deploy.'));
+  rows.push(d.v>=21?dgRow('ok','نسخة الـWorker المنشورة: v'+esc(d.v)):dgRow('bad','نسخة الـWorker قديمة (v'+esc(d.v)+')','الصق ملف worker.js الجديد في Cloudflare ثم Deploy.'));
   const b=d.brevo||{};
   if(!d.secrets.brevo||b.why==='no_key')rows.push(dgRow('bad','مفتاح Brevo غير موجود في الـWorker','Cloudflare ← Workers ← glitchq-proxy ← Settings ← Variables and Secrets ← أضف BREVO_API_KEY (Secret). بدونه لا يُرسل أي إيميل: لا كود ولا إعادة تعيين ولا فاتورة.'));
   else if(!b.ok)rows.push(dgRow('bad','Brevo رفض المفتاح (رمز '+esc(b.status)+')','المفتاح خاطئ أو ملغى. أنشئ مفتاحاً جديداً: Brevo ← SMTP & API ← API Keys، وضعه في BREVO_API_KEY.'));
@@ -661,6 +666,53 @@ async function diagMail(){
   if(d.ok){aToast('أُرسل الإيميل التجريبي إلى '+(d.to||'بريدك')+' — افتحه، وإن لم تجده في الوارد فابحث في «الرسائل غير المرغوبة»','ok',9000);}
   else aToast('فشل الإرسال: '+(d.detail||('رمز '+r.status)),'err',9000);
   diagRun();
+}
+
+/* one tiny REAL call to the writing assistant: shows which model answered, or each model's own refusal reason */
+async function diagAi(){
+  const b=document.getElementById('diagAi'),box=document.getElementById('diagBody');if(b)b.disabled=true;
+  box.innerHTML='<div class="push-note">جارٍ تجربة المساعد… (حتى نصف دقيقة)</div>';
+  const r=await adminWk('/admin/diag',{action:'aitest'});if(b)b.disabled=false;
+  const d=r.data||{};
+  if(r.status===429){box.innerHTML=dgRow('warn','انتظر قليلاً قبل تجربة أخرى');return;}
+  if(r.status===404||d.error==='Unknown action'){box.innerHTML=dgRow('bad','الـWorker المنشور أقدم من هذا الاختبار','الصق أحدث worker.js في Cloudflare ثم Deploy.');return;}
+  if(r.status!==200){box.innerHTML=dgRow('bad','تعذّر الاختبار (رمز '+esc(r.status)+')');return;}   /* ok:false inside a 200 is the ANSWER (the assistant refused), not a transport error */
+  if(d.none){box.innerHTML=dgRow('warn','المساعد غير مُفعّل','Cloudflare ← glitchq-proxy ← Settings ← Bindings ← Add ← Workers AI باسم AI، ثم Deploy.');return;}
+  if(d.ok){box.innerHTML=dgRow('ok','المساعد يعمل ✔ ('+(d.provider==='anthropic'?'Anthropic':'Workers AI')+(d.model?' — '+esc(d.model):'')+')');return;}
+  const tried=Array.isArray(d.tried)?d.tried:[];
+  box.innerHTML=dgRow('bad',d.limit?'الحصة المجانية اليومية لـWorkers AI انتهت':'المساعد لا يستجيب',d.limit?'تتجدد عند 00:00 UTC (1 صباحاً بالجزائر). أو أضف ANTHROPIC_API_KEY للاستمرار الآن.':'جُرّبت النماذج التالية وكل منها رفض:')+
+    (tried.length?'<table class="dg-log"><tbody>'+tried.map(t=>`<tr><td dir="ltr">${esc(t.model)}</td><td dir="ltr" style="color:var(--dim)">${esc(t.why)}</td></tr>`).join('')+'</tbody></table>':(d.why?'<div class="push-note" dir="ltr">'+esc(d.why)+'</div>':''));
+}
+
+/* «why does the reset mail not reach THIS address?» — asks Firebase and the one-inbox registry; explains the answer in plain Arabic */
+function dgDate(ms){const d=new Date(Number(ms));return isNaN(d)?'—':d.toISOString().slice(0,10);}
+async function diagWho(){
+  const inp=document.getElementById('diagWhoEmail'),b=document.getElementById('diagWho'),box=document.getElementById('diagBody');
+  const email=(inp&&inp.value||'').trim().toLowerCase();
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)){box.innerHTML=dgRow('warn','اكتب البريد كاملاً (مثال: name@gmail.com)');return;}
+  if(b)b.disabled=true;box.innerHTML='<div class="push-note">جارٍ البحث…</div>';
+  const r=await adminWk('/admin/diag',{action:'resetwho',email});if(b)b.disabled=false;
+  const d=r.data||{};
+  if(r.status===429){box.innerHTML=dgRow('warn','محاولات كثيرة — انتظر قليلاً');return;}
+  if(r.status===404||d.error==='Unknown action'){box.innerHTML=dgRow('bad','الـWorker المنشور أقدم من هذه الأداة','الصق أحدث worker.js في Cloudflare ثم Deploy.');return;}
+  if(!r.ok||!d.ok){box.innerHTML=dgRow('bad',d.failedAt==='token'?'الـWorker لا يحصل على إذن Google (FIREBASE_SERVICE_ACCOUNT)':'تعذّر البحث (رمز '+esc(r.status)+')');return;}
+  const L=d.lookup||{},reg=d.registry,RL=d.registryLookup||null,rows=[];
+  const prov=x=>(x.providers||[]).map(p=>p==='password'?'بريد وكلمة مرور':p==='google.com'?'Google':p).join('، ')||'—';
+  const showAcc=(x,t)=>{
+    rows.push(dgRow('ok',t+' <span dir="ltr">'+esc(x.email||email)+'</span>','طريقة الدخول: '+esc(prov(x))+' · '+(x.verified?'البريد مؤكَّد':'البريد غير مؤكَّد')+(x.created?' · أُنشئ: '+dgDate(x.created):'')+(x.lastLogin?' · آخر دخول: '+dgDate(x.lastLogin):'')));
+    if(x.disabled)rows.push(dgRow('bad','الحساب معطَّل في Firebase','فعّله من Firebase ← Authentication ← Users، وإلا لن تعمل إعادة التعيين.'));
+    if(!(x.providers||[]).includes('password'))rows.push(dgRow('warn','هذا الحساب لا يملك كلمة مرور (دخوله عبر '+esc(prov(x))+')','الزبون يدخل بالطريقة نفسها بدل إعادة التعيين.'));
+  };
+  if(L.ok===false)rows.push(dgRow('bad','تعذّر سؤال Firebase عن العنوان ('+esc(L.why||L.status)+')','تحقق من صلاحيات حساب الخدمة (Firebase Authentication Admin).'));
+  else if(L.exists)showAcc(Object.assign({email},L),'يوجد حساب بهذا الكتابة بالضبط:');
+  else rows.push(dgRow('bad','لا يوجد حساب في Firebase بهذه الكتابة بالضبط','هذا هو السبب المعتاد لعدم وصول رابط إعادة التعيين: الزبون سجّل بكتابة أخرى أو لم يُنشئ حساباً.'));
+  if(reg&&reg.email&&reg.email!==email){
+    rows.push(dgRow('warn','سُجّل هذا الصندوق بالكتابة: <span dir="ltr">'+esc(reg.email)+'</span>','الـWorker الجديد يرسل الرابط تلقائياً إلى هذه الكتابة عندما يكتب الزبون الكتابة الأخرى لنفس صندوق Gmail.'));
+    if(RL&&RL.ok!==false&&RL.exists)showAcc(Object.assign({email:reg.email},RL),'الحساب موجود بالكتابة المسجّلة:');
+    else if(RL&&RL.ok!==false)rows.push(dgRow('bad','لا حساب بالكتابة المسجّلة أيضاً','قد يكون الحساب حُذف.'));
+  }else if(!reg&&!L.exists)rows.push(dgRow('warn','لا أثر لهذا الصندوق في سجلّ «صندوق واحد = حساب»','إما لم يسجّل أحد به، أو حساب قديم لم يدخل منذ التحديث.'));
+  rows.push(d.profile?dgRow('ok','يوجد ملف زبون (users) لهذا الحساب'):dgRow('warn','لا يوجد ملف زبون في قاعدة البيانات لهذا العنوان'));
+  box.innerHTML=rows.join('');
 }
 
 /* the REAL «forgot password» chain (Google permission → Firebase link → branded mail) sent to the owner's own address; says which step fails */
