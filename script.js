@@ -715,6 +715,7 @@ function openM(id){
   clearInlineAlerts($(id));
   if(id==='accountModal'&&!(window.acctOpen&&window.acctOpen()))return;   /* needs a signed-in customer */
   if(id==='regionModal')renderRegionModal();
+  if(id==='ratingModal'){try{window.gqRatingHint&&window.gqRatingHint();}catch(e){}}
   $(id)?.classList.remove('hidden');
   if(id==='faqModal')renderFAQ();
   if(id==='supportModal')initSupportBot();
@@ -940,6 +941,7 @@ function getValText(prod){if(prod.cur==='item')return String(prod.valText||'');i
 function renderHome(){
   renderHeroFan();renderHomeProds();renderHomeCats();renderLeaderboard();
   renderMissions('missionsWrap');initOffer();initMissionTimer();
+  try{window.renderSocial&&window.renderSocial();}catch(e){}
 }
 
 function renderHomeProds(){
@@ -1245,6 +1247,7 @@ window.submitOrder=async()=>{
   const data={items,coupon:S.cpn?.code||'',pay:S.pay,recv:hand?'phone':S.recv};
   let files={};
   S._mailOrder=!hand&&S.recv==='email';
+  S._handOrder=hand;
   if(!hand&&S.recv==='email'){if(!isValidEmail(rE)){toast(t('t_email_invalid'),'terr');return;}data.email=rE;}
   if(S.pay==='baridimob'){
     const name=san(($('senderN')?.value||'').trim()).slice(0,100);
@@ -1292,6 +1295,7 @@ function showOrderDone(oid,total,prodName){
   setText('od1t',en?'Order received':'تم استلام الطلب');setText('od1s',en?'We have your order and payment details':'وصلنا طلبك وبيانات الدفع');
   setText('od2t',en?'Being prepared':'قيد التجهيز');setText('od2s',en?'We are reviewing the payment and preparing your code':'نراجع الدفع ونجهّز الكود الخاص بك');
   setText('od3t',en?'Code delivered':'تسليم الكود');setText('od3s',en?'Usually within 5-60 minutes via your chosen method':'غالباً خلال 5-60 دقيقة عبر وسيلة الاستلام التي اخترتها');
+  if(S._handOrder){setText('od2t',en?'We will contact you':'سنتواصل معك');setText('od2s',en?'We will message your phone number with the meeting place and time':'سنراسلك على رقم هاتفك لنتفق على مكان وموعد التسليم');setText('od3t',en?'Hand delivery':'التسليم يداً بيد');setText('od3s',en?'You pay cash and receive your order at the agreed place (Tlemcen)':'تدفع نقداً وتستلم طلبك في المكان والموعد المتفق عليهما (تلمسان)');}
   const om=$('odMail');if(om){om.textContent=en?"Your code will be sent to your email. Didn't get it? Check your Spam folder.":'سيصلك الكود على إيميلك. لم يصلك؟ تفقّد مجلد الرسائل غير المرغوبة (Spam).';om.classList.toggle('hidden',!S._mailOrder);}
   setText('odCopy',en?'Copy':'نسخ');setText('odTrack',en?'Track your order':'تتبّع طلبك');
   setText('odRate',en?'Rate your experience':'قيّم تجربتك');setText('odClose',en?'Continue shopping':'متابعة التسوق');
@@ -1812,12 +1816,19 @@ function initStars(){document.querySelectorAll('.starb').forEach(s=>{s.addEventL
 window.submitRating=async()=>{
   if(S.stars<1||S.stars>5){toast(t('t_star_select'),'terr');return;}
   if(!RL.ok('rating',2,60000)){toast(t('t_too_many'),'twarn');return;}
-  const cmt=san(($('ratingCmt')?.value||'')).slice(0,300);
+  /* sent as typed: the shop writes reviews with textContent (never as HTML), so escaping here would only make "&" and apostrophes show as codes */
+  const cmt=String($('ratingCmt')?.value||'').trim().slice(0,300);
   try{
     const r=await wkCall('/rating/create',{rating:S.stars,comment:cmt});
     if(!(r.data&&r.data.ok))throw new Error('rating');
     if(S.user&&S.udata){S.udata.ratings=(S.udata.ratings||0)+1;checkAchievements();}
-    toast(t('t_rating_done'),'tok');closeM('ratingModal');if($('ratingCmt'))$('ratingCmt').value='';S.stars=0;document.querySelectorAll('.starb').forEach(s=>s.classList.remove('lit'));
+    /* the answer says what really happened (published / waiting for the owner / private) */
+    let doneMsg=t('t_rating_done');try{if(window.gqRatingMsg)doneMsg=window.gqRatingMsg(r.data)||doneMsg;}catch(e){}
+    try{window.gqReviewsReload&&window.gqReviewsReload();}catch(e){}
+    /* the thank-you stays visible INSIDE the window for a moment (closing at once used to wipe it before anyone could read it) */
+    toast(doneMsg,'tok');if($('ratingCmt'))$('ratingCmt').value='';S.stars=0;document.querySelectorAll('.starb').forEach(s=>s.classList.remove('lit'));
+    const sb=$('ratingSubmitBtn');if(sb)sb.disabled=true;
+    setTimeout(()=>{closeM('ratingModal');if(sb)sb.disabled=false;},3200);
   }catch(e){toast(t('t_error'),'terr');}
 };
 

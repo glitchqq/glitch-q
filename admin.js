@@ -110,7 +110,7 @@ window.addEventListener('resize',()=>{if(window.innerWidth>768){document.getElem
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSidebarMobile();});
 
 /* ══ TABS ══ */
-const TAB_TITLES={dashboard:'لوحة الإحصاء',orders:'الطلبات',products:'المنتجات والأقسام',coupons:'الكوبونات والخصومات',users:'المستخدمون',reviews:'التقييمات',launch:'إطلاق جديد',newsletter:'النشرة البريدية',reports:'البلاغات',abuse:'مكافحة الاحتيال',faq:'الأسئلة الشائعة',send:'إرسال كود',regions:'المناطق (الريجنات)',settings:'الإعدادات'};
+const TAB_TITLES={dashboard:'لوحة الإحصاء',orders:'الطلبات',products:'المنتجات والأقسام',coupons:'الكوبونات والخصومات',ads:'الإعلانات',users:'المستخدمون',reviews:'التقييمات',launch:'إطلاق جديد',newsletter:'النشرة البريدية',reports:'البلاغات',abuse:'مكافحة الاحتيال',faq:'الأسئلة الشائعة',send:'إرسال كود',regions:'المناطق (الريجنات)',settings:'الإعدادات'};
 
 function switchTab(name){
   if(window.innerWidth<=768)closeSidebarMobile();
@@ -127,6 +127,7 @@ function switchTab(name){
   if(name==='coupons'){loadCoupons();loadDiscount();}
   if(name==='users')loadUsers();
   if(name==='reviews')loadReviews();
+  if(name==='ads'&&window.adsLoad)adsLoad();
   if(name==='newsletter')loadNewsletter();
   if(name==='reports')loadReports();
   if(name==='abuse')loadAbuse();
@@ -249,19 +250,20 @@ function renderOrders(){
   const el=document.getElementById('ordersList');el.innerHTML='';
   const q=(document.getElementById('orderSearch')?.value||'').toLowerCase();
   /* counters on the filter chips + a one-line summary of what is loaded */
-  {const c={all:allOrders.length,pending:0,processing:0,done:0,rejected:0};allOrders.forEach(o=>{if(c[o.status]!==undefined)c[o.status]++;else c.rejected++;});
+  {const c={all:allOrders.length,pending:0,processing:0,done:0,rejected:0,hand:0};allOrders.forEach(o=>{if(c[o.status]!==undefined)c[o.status]++;else c.rejected++;if(o.paymentMethod==='hand')c.hand++;});
    Object.keys(c).forEach(k=>{const e=document.getElementById('ofc-'+k);if(e)e.textContent=c[k];});
    const sum=document.getElementById('ordSum');if(sum){const rev=allOrders.filter(o=>o.status==='done').reduce((a,o)=>a+(o.totalDZD||0),0);sum.innerHTML=allOrders.length?`<span>المحمَّل: <b>${allOrders.length}</b> طلب</span><span>مكتمل: <b>${rev.toLocaleString('en-US')}</b> دج</span>`:'';}}
-  let filtered=allOrders.filter(o=>currentOrderFilter==='all'||o.status===currentOrderFilter);
-  if(q)filtered=filtered.filter(o=>(o.id||'').toLowerCase().includes(q)||(o.product||'').toLowerCase().includes(q)||(o.receiveContact||'').toLowerCase().includes(q));
+  let filtered=allOrders.filter(o=>currentOrderFilter==='all'||(currentOrderFilter==='hand'?o.paymentMethod==='hand':o.status===currentOrderFilter));
+  if(q)filtered=filtered.filter(o=>(o.id||'').toLowerCase().includes(q)||(o.product||'').toLowerCase().includes(q)||(o.receiveContact||'').toLowerCase().includes(q)||String(o.phone||'').replace(/\D/g,'').includes(q.replace(/\D/g,'')||'\u0000'));
   if(!filtered.length){el.innerHTML=empty('لا توجد طلبات');return;}
   filtered.forEach(o=>{
     const card=document.createElement('div');card.className='adm-card';card.dataset.st=['pending','processing','done'].includes(o.status)?o.status:'rejected';
     const sc=o.status==='done'?'badge-done':o.status==='pending'?'badge-pend':o.status==='processing'?'badge-proc':'badge-rej';
     const stxt=STATUS_AR[o.status]||'مرفوض';
+    const hand=o.paymentMethod==='hand';card.dataset.pay=hand?'hand':'bm';
     card.innerHTML=`
       <div class="adm-card-top">
-        <div class="adm-card-ico"><i class="fa-solid fa-box"></i></div>
+        <div class="adm-card-ico"><i class="fa-solid fa-${hand?'handshake':'box'}"></i></div>
         <div class="adm-card-info">
           <div class="adm-card-title">${san(o.product||'')}</div>
           <div class="adm-card-sub"><i class="fa-solid fa-coins"></i>${esc((o.totalDZD||0).toLocaleString())} دج · ${esc(o.paymentMethod==='baridimob'?'BaridiMob':'يد بيد')}</div>
@@ -269,18 +271,21 @@ function renderOrders(){
             <span><i class="fa-solid fa-hashtag"></i>${esc(o.id.slice(0,16))}…</span>
             <span><i class="fa-regular fa-user"></i>${esc(o.userId==='guest'?'زائر':o.userId?.slice(0,8)||'—')}</span>
             <span><i class="fa-regular fa-calendar"></i>${esc(o.date||'')}</span>
-            ${o.receiveContact?`<span><i class="fa-regular fa-envelope"></i>${san(o.receiveContact)}</span>`:''}
+            ${o.receiveContact&&!hand?`<span><i class="fa-${o.receiveMethod==='email'?'regular fa-envelope':'solid fa-phone'}"></i>${san(o.receiveContact)}</span>`:''}
             ${o.senderName?`<span><i class="fa-solid fa-signature"></i>${san(o.senderName)}</span>`:''}
             ${o.coupon?`<span><i class="fa-solid fa-ticket"></i>${san(o.coupon)}</span>`:''}
           </div>
+          ${hand&&typeof hdBlock==='function'?hdBlock(o):''}
           ${typeof frOrderNote==='function'?frOrderNote(o):''}
         </div>
         <span class="badge ${sc}">${stxt}</span>
       </div>
       <div class="adm-card-actions">
+        ${hand&&typeof hdActions==='function'?hdActions(o):`
         ${o.status==='pending'?`<button onclick="setOrderStatus('${jsq(o.id)}','processing')" class="btn btn-o btn-sm"><i class="fa-solid fa-gear"></i> معالجة</button><button onclick="openConfirmModal('${jsq(o.id)}','${jsq(o.product||'')}','${jsq(o.receiveContact||'')}')" class="btn btn-g btn-sm"><i class="fa-solid fa-check"></i> إرسال</button><button onclick="setOrderStatus('${jsq(o.id)}','rejected')" class="btn btn-r btn-sm"><i class="fa-solid fa-xmark"></i> رفض</button>`:''}
         ${o.status==='processing'?`<button onclick="openConfirmModal('${jsq(o.id)}','${jsq(o.product||'')}','${jsq(o.receiveContact||'')}')" class="btn btn-g btn-sm"><i class="fa-solid fa-paper-plane"></i> إرسال الكود</button><button onclick="setOrderStatus('${jsq(o.id)}','rejected')" class="btn btn-r btn-sm"><i class="fa-solid fa-xmark"></i> رفض</button>`:''}
         ${o.status==='done'?`<button onclick="openConfirmModal('${jsq(o.id)}','${jsq(o.product||'')}','${jsq(o.receiveContact||'')}')" class="btn btn-c btn-sm" title="إرسال أكواد إضافية لنفس الطلب (النقاط لا تُمنح مرة ثانية)"><i class="fa-solid fa-plus"></i> أكواد إضافية</button>`:''}
+`}
         ${o.hasReceipt?`<button onclick="viewReceipt('${jsq(o.id)}')" class="btn btn-c btn-sm"><i class="fa-solid fa-receipt"></i> الوصل</button>`:o.paymentMethod==='baridimob'?`<span class="badge badge-info" title="هذا الطلب سبق تفعيل حفظ الوصولات، أو أن الصورة كبيرة جداً: صورته في تيليجرام">الوصل في تيليجرام</span>`:''}
         <button onclick="copyText('${jsq(o.id)}')" class="btn btn-o btn-sm"><i class="fa-solid fa-copy"></i> ID</button>
         <button onclick="deleteOrder('${jsq(o.id)}')" class="btn btn-r btn-sm"><i class="fa-solid fa-trash"></i></button>
@@ -437,7 +442,7 @@ async function completeOrder(orderId,notif,opts){
     }
     /* the deadline is fixed the first time the order is delivered; a later re-send never extends it */
     const upd0=o.awarded===false?{status:'done',awarded:true}:{status:'done'};if(!o.doneAt)upd0.doneAt=Date.now();if(opts&&opts.release&&o.hold===true){upd0.hold=false;upd0.holdReleasedAt=Date.now();}   /* doneAt: the 2-day thank-you message counts from the FIRST delivery */
-    if(!o.codeValidUntil)upd0.codeValidUntil=(notif&&notif.until)||codeUntil();
+    if(!o.codeValidUntil&&!(opts&&opts.noCode))upd0.codeValidUntil=(notif&&notif.until)||codeUntil();   /* hand delivery: no code, so no code deadline */
     tx.update(oref,upd0);
     if(us&&us.exists){
       const total=Math.max(0,Number(o.totalDZD)||0);
@@ -592,7 +597,7 @@ async function loadCats(){
     el.innerHTML='';if(!cats.length){el.innerHTML=empty('لا توجد أقسام');return;}
     if(!rc.saved)el.innerHTML='<div class="pf-hint" style="margin-bottom:10px">هذه الأقسام الافتراضية التي يعرضها المتجر. أول تعديل أو إضافة تحفظها كلها معاً.</div>';
     allCats.forEach(cat=>{
-      const card=document.createElement('div');card.className='adm-card';
+      const card=document.createElement('div');card.className='adm-card';card.dataset.cid=cat.id;
       card.innerHTML=`<div class="adm-card-top"><div class="adm-card-ico" style="background:${esc(cat.bg||'#1c2a44')};font-size:20px">${catIco(cat.icon,cat.iconUrl,cat.id==='psplus'&&!cat.iconSet)}</div><div class="adm-card-info"><div class="adm-card-title">${san(cat.name)} | ${san(cat.nameEn||'')}</div><div class="adm-card-sub">ID: ${san(cat.id)} · ترتيب: ${esc(cat.order||0)}</div></div><div class="toggle-wrap"><label class="toggle"><input type="checkbox" ${esc(cat.enabled?'checked':'')} onchange="toggleCat('${jsq(cat.id)}',this.checked)"><span class="toggle-sl"></span></label></div></div><div class="adm-card-actions"><button onclick="editCat('${jsq(cat.id)}')" class="btn btn-o btn-sm"><i class="fa-solid fa-pen"></i> تعديل</button><button onclick="deleteCat('${jsq(cat.id)}')" class="btn btn-r btn-sm"><i class="fa-solid fa-trash"></i> حذف</button></div>`;
       el.appendChild(card);
     });
@@ -609,6 +614,7 @@ function editCat(id){
   document.getElementById('newCatName').scrollIntoView({behavior:'smooth',block:'center'});
 }
 async function addCat(){
+  saveBusy('catSaveBtn');
   const name=document.getElementById('newCatName').value.trim();const nameEn=document.getElementById('newCatNameEn').value.trim();const icon=document.getElementById('newCatIcon').value.trim();
   let id=document.getElementById('newCatId').value.trim().toLowerCase();
   if(!name){aToast('أدخل اسم القسم','err');return;}
@@ -628,7 +634,7 @@ async function addCat(){
     if(editingCat){const i=cats.findIndex(c=>c.id===editingCat);if(i<0){aToast('القسم لم يعد موجوداً','err');return;}cats[i]={...cats[i],...rec,iconSet:catIconPicked||!!cats[i].iconSet,bgSet:catBgPicked||!!cats[i].bgSet};}
     else cats.push({...rec,iconSet:catIconPicked,bgSet:catBgPicked,enabled:true});
     await db.collection('settings').doc('categories').set({categories:cats});
-    aToast(editingCat?'تم حفظ التعديل':'تم إضافة القسم','ok');clearCatForm();loadCats();
+    const savedId=editingCat||id,wasEdit=!!editingCat;aToast(wasEdit?`تم حفظ تعديل القسم «${name}»`:`تم إضافة القسم «${name}»`,'ok');clearCatForm();await loadCats();flashItem('catsList','cid',savedId);
   }catch(e){aToast('خطأ: '+e.message,'err');}
 }
 async function toggleCat(id,val){try{const cats=(await readCats()).cats;const c=cats.find(x=>x.id===id);if(!c)return;c.enabled=val;await db.collection('settings').doc('categories').set({categories:cats});aToast(val?'مفعّل':'مخفي',val?'ok':'warn');}catch(e){aToast('خطأ','err');}}
@@ -651,7 +657,7 @@ function renderProds(){
   const filtered=prodFilter==='all'?allProds:allProds.filter(p=>p.cat===prodFilter);
   if(!filtered.length){el.innerHTML=empty('لا توجد منتجات');return;}
   filtered.forEach(p=>{
-    const realIdx=allProds.indexOf(p);const card=document.createElement('div');card.className='adm-card';
+    const realIdx=allProds.indexOf(p);const card=document.createElement('div');card.className='adm-card';card.dataset.pid=p.id;
     const valText=p.cur==='month'?`${p.val} شهر`:p.cur==='copy'?'نسخة':p.cur==='item'?(p.valText||'—'):`${p.val}${p.sym||''}`;
     const bgCls=p.img==='ps'?'prod-thumb-ps':p.img==='plus'?'prod-thumb-plus':'prod-thumb-game';
     const ico=p.img==='ps'?'<i class="fa-brands fa-playstation"></i>':p.img==='plus'?'<b style="font-size:1.35em;line-height:1">+</b>':'<i class="fa-solid fa-gamepad"></i>';
@@ -754,6 +760,7 @@ function editProd(idx){
   pfAuto();$pf('pfKinds').scrollIntoView({behavior:'smooth',block:'center'});aToast('تم تحميل المنتج للتعديل','ℹ️');
 }
 async function addProd(){
+  saveBusy('pfSaveBtn');
   const k=pf.kind;if(!k){aToast('اختر نوع المنتج أولاً','err');return;}
   const name=$pf('npName').value.trim();let id=$pf('npId').value.trim();
   if(!name){aToast('أدخل الاسم','err');return;}
@@ -786,7 +793,7 @@ async function addProd(){
     const idx=prods.findIndex(p=>p.id===id);
     if(idx>=0&&pf.editing!==id){aToast('هذا المعرّف مستعمل لمنتج آخر، غيّره من «معرّف المنتج»','err');return;}
     if(idx>=0)prods[idx]=prod;else prods.push(prod);
-    await db.collection('settings').doc('products').set({products:prods});allProds=prods;renderProds();aToast(idx>=0?'تم تعديل المنتج':'تم إضافة المنتج','ok');clearProdForm();
+    await db.collection('settings').doc('products').set({products:prods});allProds=prods;if(prodFilter!=='all'&&prodFilter!==cat)filterProds('all',document.querySelector('#prodCatFilter .filter-btn'));else renderProds();aToast(idx>=0?`تم تعديل المنتج «${name}»`:`تم إضافة المنتج «${name}»`,'ok');clearProdForm();flashItem('prodsList','pid',id);
   }catch(e){aToast('خطأ: '+e.message,'err');}
 }
 
@@ -1223,22 +1230,98 @@ async function findDuplicates(){
   }catch(e){box.innerHTML=errState('تعذّر الفحص: '+errCode(e));}
 }
 
-/* ══ REVIEWS ══ */
+/* ══ REVIEWS ══
+   One review per customer (ratings/<uid>). A comment with a link / phone / bad word is HELD by the Worker (hidden + held): it appears in the shop only when the owner publishes it here.
+   A visitor's rating (pub:false) is private feedback: it is shown here only and can never be published. The owner can reply (shown under the review in the shop).
+   Everything from the database is written with textContent — never as HTML. */
+let rvAll=[];
+function rvStarsTxt(n){n=Math.max(0,Math.min(5,Math.floor(Number(n))||0));return '★'.repeat(n)+'☆'.repeat(5-n);}
+function rvIsGuest(r){return r.pub===false||!r.userId||r.userId==='guest';}
+function rvTs(r){try{return r.ts&&r.ts.toMillis?r.ts.toMillis():0;}catch(e){return 0;}}
 async function loadReviews(){
   const el=document.getElementById('reviewsList');el.innerHTML=loading();
   try{
-    let reviews=(await db.collection('ratings').orderBy('rating','desc').limit(50).get()).docs.map(d=>({id:d.id,...d.data()}));
-    el.innerHTML='';
-    if(currentReviewFilter==='visible')reviews=reviews.filter(r=>!r.hidden);
-    if(currentReviewFilter==='hidden')reviews=reviews.filter(r=>r.hidden);
-    if(currentReviewFilter==='5star')reviews=reviews.filter(r=>r.rating===5);
-    if(!reviews.length){el.innerHTML=empty('لا توجد تقييمات');return;}
-    reviews.forEach(r=>{const card=document.createElement('div');card.className='adm-card';card.innerHTML=`<div class="adm-card-top"><div class="adm-card-ico" style="color:var(--gold)"><i class="fa-solid fa-star"></i></div><div class="adm-card-info"><div class="adm-card-title">${san(r.userName||'مستخدم')} · ${esc('★'.repeat(Math.max(0,Math.min(5,Math.floor(Number(r.rating))||0))))}</div><div class="adm-card-sub">${r.comment?`"${san(r.comment.slice(0,100))}"`:''}</div><div class="adm-card-meta"><span><i class="fa-regular fa-calendar"></i>${esc(r.date||'')}</span><span class="${esc(r.hidden?'badge badge-warn':'badge badge-done')}">${esc(r.hidden?'مخفي':'ظاهر')}</span></div></div></div><div class="adm-card-actions"><button onclick="toggleReview('${jsq(r.id)}',${esc(!r.hidden)})" class="btn btn-o btn-sm">${esc(r.hidden?'إظهار':'إخفاء')}</button><button onclick="deleteReview('${jsq(r.id)}')" class="btn btn-r btn-sm"><i class="fa-solid fa-trash"></i></button></div>`;el.appendChild(card);});
-  }catch(e){el.innerHTML=errState('خطأ');}
+    let snap=await db.collection('ratings').orderBy('ts','desc').limit(200).get().catch(()=>null);
+    if(!snap||!snap.docs.length)snap=await db.collection('ratings').limit(200).get();     /* old rows without a time stamp */
+    rvAll=snap.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>rvTs(b)-rvTs(a)||String(b.date||'').localeCompare(String(a.date||'')));
+    rvRender();
+  }catch(e){el.innerHTML=errState('تعذّر تحميل التقييمات: '+errCode(e));}
 }
-function filterReviews(f,btn){currentReviewFilter=f;document.querySelectorAll('#tab-reviews .filter-btn').forEach(b=>b.classList.remove('on'));btn.classList.add('on');loadReviews();}
-async function toggleReview(id,hidden){try{await db.collection('ratings').doc(id).update({hidden});aToast(hidden?'مخفي':'ظاهر','info');loadReviews();}catch(e){aToast('خطأ','err');}}
-async function deleteReview(id){if(!confirm('حذف؟'))return;try{await db.collection('ratings').doc(id).delete();aToast('تم الحذف','info');loadReviews();}catch(e){aToast('خطأ','err');}}
+function rvRender(){
+  const el=document.getElementById('reviewsList');if(!el)return;
+  const pubs=rvAll.filter(r=>!rvIsGuest(r)&&!r.hidden),held=rvAll.filter(r=>r.held&&r.hidden);
+  const avg=pubs.length?Math.round(pubs.reduce((a,r)=>a+(Number(r.rating)||0),0)/pubs.length*10)/10:0;
+  const st=document.getElementById('reviewsStats');
+  if(st)st.textContent=`${rvAll.length} تقييم · ظاهر للزبائن: ${pubs.length}${pubs.length?` · المتوسط ${avg} من 5`:''} · بانتظار مراجعتك: ${held.length}`;
+  const hb=document.getElementById('rvHeldBadge');if(hb){hb.textContent=held.length;hb.style.display=held.length?'':'none';}
+  let rows=rvAll;const f=currentReviewFilter;
+  if(f==='visible')rows=rows.filter(r=>!r.hidden&&!rvIsGuest(r));
+  if(f==='hidden')rows=rows.filter(r=>r.hidden);
+  if(f==='held')rows=rows.filter(r=>r.held&&r.hidden);
+  if(f==='5star')rows=rows.filter(r=>Number(r.rating)===5);
+  if(f==='guest')rows=rows.filter(rvIsGuest);
+  if(f==='noreply')rows=rows.filter(r=>!rvIsGuest(r)&&r.comment&&!(r.reply&&r.reply.text));
+  el.textContent='';
+  if(!rows.length){el.innerHTML=empty(f==='held'?'لا يوجد ما ينتظر مراجعتك':'لا توجد تقييمات');return;}
+  rows.forEach(r=>el.appendChild(rvCard(r)));
+}
+function rvBtn(label,cls,icon,fn){const b=document.createElement('button');b.type='button';b.className='btn '+cls+' btn-sm';if(icon){const i=document.createElement('i');i.className='fa-solid '+icon;b.appendChild(i);b.appendChild(document.createTextNode(' '));}b.appendChild(document.createTextNode(label));b.addEventListener('click',fn);return b;}
+function rvBadge(txt,cls){const s=document.createElement('span');s.className='badge '+cls;s.textContent=txt;return s;}
+function rvCard(r){
+  const card=document.createElement('div');card.className='adm-card';card.dataset.rid=r.id;
+  const top=document.createElement('div');top.className='adm-card-top';
+  const ico=document.createElement('div');ico.className='adm-card-ico';ico.style.color='var(--gold)';const ii=document.createElement('i');ii.className='fa-solid fa-star';ico.appendChild(ii);top.appendChild(ico);
+  const info=document.createElement('div');info.className='adm-card-info';
+  const ti=document.createElement('div');ti.className='adm-card-title';
+  ti.textContent=`${rvIsGuest(r)?'زائر (بلا حساب)':(r.userName||'مستخدم')} · ${rvStarsTxt(r.rating)}`;info.appendChild(ti);
+  if(r.comment){const sub=document.createElement('div');sub.className='adm-card-sub';sub.style.whiteSpace='pre-wrap';sub.textContent='"'+String(r.comment).slice(0,300)+'"';info.appendChild(sub);}
+  const meta=document.createElement('div');meta.className='adm-card-meta';
+  const dt=document.createElement('span');dt.textContent=String(r.date||'');meta.appendChild(dt);
+  if(rvIsGuest(r))meta.appendChild(rvBadge('خاص — لا يُنشر','badge-info'));
+  else{
+    if(r.held&&r.hidden)meta.appendChild(rvBadge('محجوز بانتظار مراجعتك','badge-pend'));
+    else meta.appendChild(rvBadge(r.hidden?'مخفي':'ظاهر',r.hidden?'badge-warn':'badge-done'));
+    if(r.verified)meta.appendChild(rvBadge('مشتري موثّق','badge-done'));
+    if(r.pubName){const n=document.createElement('span');n.textContent='يظهر باسم: '+r.pubName;meta.appendChild(n);}
+  }
+  info.appendChild(meta);
+  if(r.reply&&r.reply.text){const rp=document.createElement('div');rp.className='adm-card-sub';rp.style.cssText='border-inline-start:2px solid var(--violet);padding-inline-start:8px;margin-top:6px';rp.textContent='ردّك: '+String(r.reply.text).slice(0,300);info.appendChild(rp);}
+  top.appendChild(info);card.appendChild(top);
+  const act=document.createElement('div');act.className='adm-card-actions';
+  if(!rvIsGuest(r)){
+    if(r.held&&r.hidden)act.appendChild(rvBtn('نشر','btn-c','fa-check',()=>rvPublish(r.id)));
+    else act.appendChild(rvBtn(r.hidden?'إظهار':'إخفاء','btn-o',r.hidden?'fa-eye':'fa-eye-slash',()=>toggleReview(r.id,!r.hidden)));
+    if(r.comment)act.appendChild(rvBtn(r.reply&&r.reply.text?'تعديل الردّ':'ردّ','btn-o','fa-reply',()=>rvReplyBox(card,r)));
+  }
+  const rm=rvBtn('','btn-r','fa-trash',()=>deleteReview(r.id));rm.title='حذف';rm.setAttribute('aria-label','حذف');act.appendChild(rm);
+  card.appendChild(act);
+  return card;
+}
+function rvReplyBox(card,r){
+  if(card.querySelector('.rv-reply-box'))return;
+  const box=document.createElement('div');box.className='rv-reply-box';box.style.cssText='margin-top:10px;display:flex;flex-direction:column;gap:8px';
+  const ta=document.createElement('textarea');ta.className='adm-ta';ta.rows=3;ta.maxLength=300;ta.placeholder='اكتب ردّك — يظهر تحت التقييم في الموقع (300 حرف كحد أقصى)';ta.value=(r.reply&&r.reply.text)||'';box.appendChild(ta);
+  const row=document.createElement('div');row.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
+  row.appendChild(rvBtn('حفظ الردّ','btn-c','fa-floppy-disk',()=>rvReplySave(r.id,ta.value)));
+  if(r.reply&&r.reply.text)row.appendChild(rvBtn('حذف الردّ','btn-o','fa-trash',()=>rvReplySave(r.id,'')));
+  row.appendChild(rvBtn('إلغاء','btn-o','',()=>box.remove()));
+  box.appendChild(row);card.appendChild(box);ta.focus();
+}
+async function rvReplySave(id,text){
+  text=String(text||'').replace(/\s+/g,' ').trim().slice(0,300);
+  try{
+    const FV=firebase.firestore.FieldValue;
+    await db.collection('ratings').doc(id).update({reply:text?{text,date:new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers'}).format(new Date())}:FV.delete()});
+    aToast(text?'تم حفظ الردّ — يظهر في الموقع خلال دقيقة':'تم حذف الردّ','ok');await loadReviews();flashItem('reviewsList','rid',id);
+  }catch(e){aToast('تعذّر حفظ الردّ: '+errCode(e),'err');}
+}
+async function rvPublish(id){
+  try{await db.collection('ratings').doc(id).update({hidden:false,held:false});aToast('تم نشر التقييم — يظهر في الموقع خلال دقيقة','ok');await loadReviews();flashItem('reviewsList','rid',id);}
+  catch(e){aToast('تعذّر النشر: '+errCode(e),'err');}
+}
+function filterReviews(f,btn){currentReviewFilter=f;document.querySelectorAll('#tab-reviews .filter-btn').forEach(b=>b.classList.remove('on'));btn.classList.add('on');rvRender();}
+async function toggleReview(id,hidden){try{await db.collection('ratings').doc(id).update(hidden?{hidden:true}:{hidden:false,held:false});aToast(hidden?'تم إخفاء التقييم عن الموقع':'التقييم ظاهر الآن في الموقع','ok');await loadReviews();flashItem('reviewsList','rid',id);}catch(e){aToast('تعذّر التعديل: '+errCode(e),'err');}}
+async function deleteReview(id){if(!confirm('حذف هذا التقييم نهائياً؟'))return;try{await db.collection('ratings').doc(id).delete();aToast('تم حذف التقييم','ok');await loadReviews();}catch(e){aToast('تعذّر الحذف: '+errCode(e),'err');}}
 
 /* ══ NEWSLETTER ══ */
 async function loadNewsletter(){
@@ -1663,7 +1746,7 @@ function runFraudDetection(orders,users){
 ══════════════════════════════════════════ */
 const PAL_PAGES=[
   ['dashboard','لوحة الإحصاء','fa-chart-line'],['orders','الطلبات','fa-inbox'],['products','المنتجات والأقسام','fa-gamepad'],
-  ['coupons','الكوبونات والخصومات','fa-ticket'],['users','المستخدمون','fa-users'],['reviews','التقييمات','fa-star'],
+  ['coupons','الكوبونات والخصومات','fa-ticket'],['ads','الإعلانات','fa-bullhorn'],['users','المستخدمون','fa-users'],['reviews','التقييمات','fa-star'],
   ['newsletter','النشرة البريدية','fa-envelope'],['reports','البلاغات','fa-flag'],['abuse','مكافحة الاحتيال','fa-shield-halved'],
   ['faq','الأسئلة الشائعة','fa-circle-question'],['send','إرسال كود يدوي','fa-paper-plane'],['regions','المناطق (الريجنات)','fa-earth-africa'],
   ['settings','إعدادات الموقع','fa-sliders']

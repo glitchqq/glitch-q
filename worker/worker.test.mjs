@@ -200,7 +200,7 @@ function seed() {
 
 /* ───────── access control basics ───────── */
 seed();
-let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v21', s === 200 && j.ok && j.v === 21, JSON.stringify(j));
+let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v22', s === 200 && j.ok && j.v === 22, JSON.stringify(j));
 [s] = await call('/health', null, { method: 'GET', origin: 'https://evil.example' }); ck('foreign Origin → 403', s === 403);
 [s] = await call('/health', null, { method: 'GET', origin: 'https://glitchqq.github.io.evil.com' }); ck('lookalike Origin (prefix attack) → 403', s === 403, s);
 [s] = await call('/health', null, { method: 'GET', origin: '' }); ck('no Origin → 403', s === 403, s);
@@ -473,6 +473,95 @@ ck('newsletter: stored once, duplicates ignored (case-insensitive)', s === 200 &
 [s, j] = await call('/rating/create', { rating: 5, comment: 'ممتاز <b>x</b>', idToken: await tok('u1') });
 ck('rating: stored with verified uid; user ratings +1', s === 200 && [...fs.docs.entries()].some(([k, v]) => k.startsWith('ratings/') && D(v.fields.userId) === 'u1') && get('users/u1').ratings === 1);
 [s] = await call('/rating/create', { rating: 5, idToken: 'bad.token.x' }); ck('rating: bad token → 401', s === 401);
+
+/* ── round 17: older shop versions sent comments HTML-escaped ── */
+{ seed(); put('ratings/old1', { rating: 5, comment: 'it&#x27;s great &amp; fast &lt;3', userId: 'u9', userName: 'x', pubName: 'Ali B.', date: '2026-12-01', pub: true, hidden: false, ts: new Date(Date.now() + _skew).toISOString() });
+  _bump(); const [, rj] = await call('/reviews', null, { method: 'GET' });
+  const it = (rj.items || []).find(x => x.n === 'Ali B.');
+  ck('reviews: comments saved HTML-escaped by an older shop version are shown as plain text (apostrophe, &, <)', it && it.c === "it's great & fast <3", JSON.stringify(it)); }
+/* ── round 17: ads ── */
+{ seed(); const ads = async () => { _bump(); return call('/ads', null, { method: 'GET' }); };
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + _skew));
+  const day = n => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + _skew + n * 86400000));
+  let [as_, aj] = await ads();
+  ck('ads: nothing configured → ok with an empty list', as_ === 200 && aj.ok && aj.ads.length === 0, JSON.stringify(aj));
+  put('settings/ads', { on: true, items: [
+    { id: 'a1', on: true, place: 'banner', title: 'عرض الجمعة', titleEn: 'Friday deal', text: 'خصم 10%', cta: 'تسوّق', img: 'https://glitchq-proxy.example/img/aaaaaaaaaaaaaaaaaaaaaaaa', c1: '#aa0022', c2: '#110008', order: 2, link: { k: 'shop' } },
+    { id: 'a2', on: true, place: 'popup', title: 'بوب أب', c1: 'red', c2: 'javascript:alert(1)', order: 1, link: { k: 'url', v: 'javascript:alert(1)' }, img: 'javascript:alert(2)' },
+    { id: 'a3', on: false, place: 'banner', title: 'مغلق', order: 0 },
+    { id: 'a4', on: true, place: 'banner', title: 'لم يبدأ', start: day(3), order: 0 },
+    { id: 'a5', on: true, place: 'banner', title: 'انتهى', end: day(-1), order: 0 },
+    { id: 'a6', on: true, place: 'banner', title: 'ينتهي اليوم', end: today, order: 3, link: { k: 'url', v: 'https://example.com/x?y=1' } },
+    { id: 'A BAD', on: true, title: 'id غير صالح' },
+    { id: 'a7', on: true, place: 'banner', title: '<img src=x onerror=alert(1)>', order: 4, link: { k: 'prod', v: 'ps20' } },
+    { id: 'a8', on: true, place: 'banner', title: 'cat', order: 5, link: { k: 'cat', v: 'bad id!' } },
+  ] });
+  [as_, aj] = await ads();
+  const ids = aj.ads.map(a => a.id);
+  ck('ads: only LIVE ads are served — switched off, not started yet and finished ads are not (a1, a2, a6, a7, a8 remain), in the owner\'s order', as_ === 200 && ids.join() === 'a2,a1,a6,a7,a8', ids.join());
+  const a2 = aj.ads.find(a => a.id === 'a2');
+  ck('ads: a colour that is not #rrggbb falls back to the default, a javascript: picture and a javascript: link are dropped', a2.c1 === '#7a0f26' && a2.c2 === '#14090d' && a2.img === '' && a2.link.k === 'none' && a2.place === 'popup', JSON.stringify(a2));
+  ck('ads: a real https link and picture are kept; links are only none/shop/cat/prod/url/wa; a bad section id becomes «none»', aj.ads.find(a => a.id === 'a6').link.v === 'https://example.com/x?y=1' && aj.ads.find(a => a.id === 'a1').img.startsWith('https://') && aj.ads.find(a => a.id === 'a7').link.k === 'prod' && aj.ads.find(a => a.id === 'a8').link.k === 'none');
+  ck('ads: an ad with an invalid id is ignored; HTML in a title is only text (the shop writes it with textContent)', !ids.includes('A BAD') && aj.ads.find(a => a.id === 'a7').title.includes('<img'));
+  put('settings/ads', { on: false, items: [{ id: 'a1', on: true, title: 'x' }] });
+  [as_, aj] = await ads(); ck('ads: the master switch off → no ad at all', aj.ads.length === 0);
+  put('settings/ads', { on: true, items: [{ id: 'a1', on: true, title: 'x', order: 1 }] });
+  /* clicks and views */
+  const h = async (b) => { _bump(); return call('/ads/hit', b); };
+  await h({ id: 'a1', k: 'v' }); await h({ id: 'a1', k: 'v' }); await h({ id: 'a1', k: 'c' });
+  ck('ads/hit: views and clicks of a live ad are counted in ad_stats (owner-only collection)', get('ad_stats/a1') && get('ad_stats/a1').v === 2 && get('ad_stats/a1').c === 1, JSON.stringify(get('ad_stats/a1')));
+  await h({ id: 'zzz', k: 'v' }); await h({ id: 'a1', k: 'x' });
+  ck('ads/hit: an unknown ad creates nothing; a bad kind is a 400', !get('ad_stats/zzz') && (await h({ id: 'a1', k: 'x' }))[0] === 400 && (await h({ id: 'BAD ID', k: 'v' }))[0] === 400);
+  ck('ads: POST /ads is refused (405) and a foreign origin is refused (403)', (await call('/ads', {}, { method: 'POST' }))[0] === 405 && (await call('/ads', null, { method: 'GET', origin: 'https://evil.example' }))[0] === 403);
+}
+/* ── round 17: public reviews ── */
+{ seed(); const rv = async () => { _bump(); return call('/reviews', null, { method: 'GET' }); };
+  put('users/u1', { points: 0, orders: 0, ratings: 0, firstName: 'Ahmed', lastName: 'Benali', email: 'u1@gmail.com' });
+  put('users/u2', { points: 0, orders: 0, ratings: 0, firstName: 'Sara', lastName: 'Kaci', prefs: { hideLb: true } });
+  put('users/u3', { points: 0, orders: 0, ratings: 0, firstName: 'fuck', lastName: 'x' });
+  put('orders/oDone1', { userId: 'u1', status: 'done', totalDZD: 1000, date: '2026-12-01' });
+  let [rs, rj] = await rv();
+  ck('reviews: empty at first → ok, count 0, no items', rs === 200 && rj.ok && rj.count === 0 && rj.items.length === 0 && rj.dist.length === 5, JSON.stringify(rj));
+  [rs, rj] = await call('/rating/create', { rating: 5, comment: 'خدمة ممتازة وسريعة', idToken: await tok('u1') });
+  ck('review: a signed-in customer\'s review is public at once, edited:false', rs === 200 && rj.ok && rj.public === true && rj.held === false && rj.edited === false, JSON.stringify(rj));
+  const r1 = get('ratings/u1');
+  ck('review: stored under the customer\'s own id (one per customer), with the public name «Ahmed B.», verified buyer and pub:true', r1 && r1.rating === 5 && r1.pubName === 'Ahmed B.' && r1.verified === true && r1.pub === true && r1.hidden === false, JSON.stringify(r1));
+  [rs, rj] = await call('/rating/create', { rating: 3, comment: 'تعديل: جيد', idToken: await tok('u1') });
+  ck('review: a second review from the same customer REPLACES the first (still one document, edited:true, users.ratings counted once)', rj.edited === true && [...fs.docs.keys()].filter(k => k.startsWith('ratings/')).length === 1 && get('ratings/u1').rating === 3 && get('users/u1').ratings === 1, JSON.stringify([rj, get('users/u1').ratings]));
+  /* the owner replies and hides: an edit by the customer keeps both */
+  { const d = fs.docs.get('ratings/u1'); d.fields.reply = E({ text: 'شكراً لك!', date: '2026-12-12' }); }
+  [rs, rj] = await call('/rating/create', { rating: 4, comment: 'تعديل ثاني', idToken: await tok('u1') });
+  ck('review: the owner\'s reply survives the customer editing his review', D(fs.docs.get('ratings/u1').fields.reply).text === 'شكراً لك!' && get('ratings/u1').rating === 4);
+  /* privacy and filters */
+  [rs, rj] = await call('/rating/create', { rating: 5, comment: 'جيد', idToken: await tok('u2') });
+  ck('review: a customer who hides from public lists shows with NO name (the shop writes «زبون»)', get('ratings/u2').pubName === '' && get('ratings/u2').verified === false, JSON.stringify(get('ratings/u2')));
+  [rs, rj] = await call('/rating/create', { rating: 1, comment: 'bad', idToken: await tok('u3') });
+  ck('review: a name the filter refuses is never stored as the public name', get('ratings/u3').pubName === '');
+  for (const [tag, text] of [['link', 'زوروا موقع www.promo-site.com الآن'], ['http', 'see https://x.y/z'], ['email', 'راسلني على bob@mail.com'], ['phone', 'كلموني 0550 12 34 56'], ['arabic digits', 'اتصل ٠٥٥٠١٢٣٤٥٦'], ['insult', 'you are a bitch']]) {
+    put('users/uh', { points: 0, orders: 0, ratings: 0, firstName: 'Hana' });
+    [rs, rj] = await call('/rating/create', { rating: 2, comment: text, idToken: await tok('uh') });
+    const d = get('ratings/uh');
+    ck(`review: a comment with a ${tag} is HELD for the owner (hidden, held:true) and the customer is told it waits`, rs === 200 && rj.held === true && rj.public === false && d.hidden === true && d.held === true, JSON.stringify([rj, d && d.hidden]));
+    fs.docs.delete('ratings/uh');
+  }
+  /* the guest's stars are private feedback */
+  [rs, rj] = await call('/rating/create', { rating: 1, comment: 'سيء جداً' });
+  ck('review: a visitor without an account is accepted but marked private (pub:false, userId guest) — never shown', rs === 200 && rj.public === false && [...fs.docs.entries()].some(([k, v]) => k.startsWith('ratings/') && D(v.fields.pub) === false && D(v.fields.userId) === 'guest'));
+  /* the public list */
+  _bump(); [rs, rj] = await rv();
+  ck('reviews: only public ones count — u1(4) u2(5) u3(1); the guest and the held ones do not', rs === 200 && rj.count === 3 && rj.dist.join() === '1,0,0,1,1', JSON.stringify(rj));
+  ck('reviews: the average is rounded to one decimal (10/3 = 3.3)', rj.avg === 3.3, rj.avg);
+  const u1i = rj.items.find(i => i.n === 'Ahmed B.');
+  ck('reviews: items carry name, stars, text, date, verified-buyer flag and the owner\'s reply', u1i && u1i.r === 4 && u1i.c === 'تعديل ثاني' && u1i.v === true && u1i.re === 'شكراً لك!' && /^\d{4}-\d{2}-\d{2}$/.test(u1i.d), JSON.stringify(u1i));
+  ck('reviews: nothing private leaks (no uid, no e-mail, no userName field)', !/u1@gmail|"userId"|"uid"|userName/.test(JSON.stringify(rj)));
+  /* hide by the owner → gone after the cache minute */
+  { const d = fs.docs.get('ratings/u1'); d.fields.hidden = E(true); }
+  _bump(); [rs, rj] = await rv();
+  ck('reviews: a review the owner hides disappears from the shop (and from the average)', rj.count === 2 && !rj.items.some(i => i.n === 'Ahmed B.'), JSON.stringify(rj));
+  put('users/urate', { points: 0, orders: 0, ratings: 0, firstName: 'Rami' });
+  { let c = 0; for (let i = 0; i < 8; i++) { const [st] = await call('/rating/create', { rating: 5, comment: 'ok', idToken: await tok('urate') }); if (st === 429) c++; } ck('review: one customer cannot post more than 6 an hour (429)', c >= 1, c); }
+  ck('reviews: POST is refused (405) and a foreign origin is refused (403)', (await call('/reviews', {}, { method: 'POST' }))[0] === 405 && (await call('/reviews', null, { method: 'GET', origin: 'https://evil.example' }))[0] === 403);
+}
 { const f = new FormData(); f.append('data', JSON.stringify({ title: 'T', category: 'c', desc: 'x'.repeat(30), orderId: 'o1' })); f.append('idToken', await tok('u1')); f.append('photo', png(), 'a.png');
   fs.tg = []; [s] = await call('/report/create', null, { form: f }); ck('report: stored + telegram photo', s === 200 && fs.tg.length === 1 && fs.tg[0].photo && [...fs.docs.keys()].some(k => k.startsWith('reports/'))); }
 { const f = new FormData(); f.append('data', JSON.stringify({ title: 'T', category: 'c', desc: 'short' })); [s] = await call('/report/create', null, { form: f }); ck('report: too short → 400', s === 400); }
@@ -560,7 +649,7 @@ seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'OFFX', type: 'fixe
 seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'FULL', type: 'fixed', value: 300, active: true, featured: true, maxUses: 2, usedCount: 2 }] });
 [s, j] = await call('/offer', null, { method: 'GET' }); ck('offer: featured but fully used → ok:false', j.ok === false, JSON.stringify(j));
 { const ip = '9.9.9.9'; let last = 0; for (let i = 0; i < 70; i++) [last] = await call('/offer', null, { method: 'GET', ip }); ck('offer: per-IP rate limit', last === 429, last); }
-[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v21', j.v === 21, JSON.stringify(j));
+[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v22', j.v === 22, JSON.stringify(j));
 
 /* ───────── reset-password limiter, maintenance/ticker ───────── */
 seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { text: 'hello' });
@@ -710,7 +799,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
     const codeUntil = fn && new Function(fn[0] + ';return codeUntil;')();
     const probes = ['2026-01-31T23:30:00Z', '2026-02-10T08:00:00Z', '2028-02-29T22:59:00Z', '2028-02-29T23:00:00Z', '2026-11-30T23:30:00Z', '2026-12-31T22:59:59Z', '2026-12-31T23:00:00Z', '2027-06-15T12:00:00Z'];
     ck('validity: admin.js codeUntil() agrees with the Worker on every probe date', !!codeUntil && probes.every(d => codeUntil(Date.parse(d)) === T.monthEndISO(Date.parse(d))), probes.map(d => codeUntil && codeUntil(Date.parse(d)) + '/' + T.monthEndISO(Date.parse(d))).join(' ')); 
-    ck('validity: completing an order stores the deadline once (never overwritten)', /if\(!o\.codeValidUntil\)upd0\.codeValidUntil=\(notif&&notif\.until\)\|\|codeUntil\(\)/.test(adm)); }
+    ck('validity: completing an order stores the deadline once (never overwritten)', /if\(!o\.codeValidUntil&&!\(opts&&opts\.noCode\)\)upd0\.codeValidUntil=\(notif&&notif\.until\)\|\|codeUntil\(\)/.test(adm)); }
   ck('mail text versions carry the same facts', T.buildCodeText({ product: 'P', code: 'C-1', orderId: 'O1' }).includes('C-1') && T.buildLoginAlertText({ device: 'D', place: 'Pl', when: 'W' }).includes('الجهاز: D'));
 }
 
@@ -901,7 +990,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   seed();
   let [st, jj] = await call('/admin/diag', { idToken: await tok('u1'), action: 'run' }); ck('system check: an ordinary customer is refused', st === 403);
   [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' });
-  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 21 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
+  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 22 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
   ck('system check: warns that the sender is a free mailbox (Gmail) — the usual reason mail lands in spam', jj.brevo.sender.freeMailbox === true);
   fs.brevoSenders = []; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' }); fs.brevoSenders = null;
   ck('system check: a sender Brevo does not know is reported', st === 200 && jj.brevo.sender.found === false);

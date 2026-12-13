@@ -499,6 +499,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
       <button class="sb-item" onclick="switchTab('products')"><i class="fa-solid fa-gamepad"></i> المنتجات والأقسام</button>
       <button class="sb-item" onclick="switchTab('economy')"><i class="fa-solid fa-sack-dollar"></i> الأرباح والنقاط <span class="sb-badge" id="sbClaimBadge" style="background:var(--gold);color:#000">0</span></button>
       <button class="sb-item" onclick="switchTab('coupons')"><i class="fa-solid fa-ticket"></i> الكوبونات والخصومات</button>
+      <button class="sb-item" onclick="switchTab('ads')"><i class="fa-solid fa-bullhorn"></i> الإعلانات</button>
       <div class="sb-section">العملاء</div>
       <button class="sb-item" onclick="switchTab('users')"><i class="fa-solid fa-users"></i> المستخدمون</button>
       <button class="sb-item" onclick="switchTab('reviews')"><i class="fa-solid fa-star"></i> التقييمات</button>
@@ -634,11 +635,12 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
             <button class="filter-btn" onclick="filterOrders('processing',this)">معالجة <small id="ofc-processing">0</small></button>
             <button class="filter-btn" onclick="filterOrders('done',this)">مكتملة <small id="ofc-done">0</small></button>
             <button class="filter-btn" onclick="filterOrders('rejected',this)">مرفوضة <small id="ofc-rejected">0</small></button>
+            <button class="filter-btn" onclick="filterOrders('hand',this)"><i class="fa-solid fa-handshake"></i> يداً بيد <small id="ofc-hand">0</small></button>
           </div>
           <div class="ord-sum" id="ordSum"></div>
           <div class="search-wrap">
             <i class="fa-solid fa-magnifying-glass"></i>
-            <input type="text" class="search-inp" id="orderSearch" placeholder="بحث برقم الطلب أو المنتج..." oninput="renderOrders()">
+            <input type="text" class="search-inp" id="orderSearch" placeholder="بحث برقم الطلب أو المنتج أو الهاتف..." oninput="renderOrders()">
           </div>
           <div id="ordersList" class="card-list"></div>
           <button onclick="loadMoreOrders()" class="btn btn-o" style="width:100%;margin-top:12px;justify-content:center"><i class="fa-solid fa-plus"></i> تحميل المزيد</button>
@@ -945,13 +947,92 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
       <div id="tab-reviews" class="tab-panel">
         <div class="sec">
           <div class="sec-title"><i class="fa-solid fa-star"></i> إدارة التقييمات</div>
+          <p class="pf-hint">التقييم الذي يحتوي رابطاً أو رقم هاتف أو ألفاظاً مسيئة يُحجَز تلقائياً ولا يظهر في الموقع حتى تنشره أنت. تقييمات الزوار (بلا حساب) تصلك هنا بشكل خاص ولا تُنشر أبداً. ما تغيّره يظهر في الموقع خلال دقيقة.</p>
+          <div id="reviewsStats" class="pf-hint" style="margin-bottom:8px"></div>
           <div class="filter-row">
             <button class="filter-btn on" onclick="filterReviews('all',this)">الكل</button>
+            <button class="filter-btn" onclick="filterReviews('held',this)">بانتظار مراجعتي <span class="sb-badge" id="rvHeldBadge" style="display:none">0</span></button>
             <button class="filter-btn" onclick="filterReviews('visible',this)">ظاهرة</button>
             <button class="filter-btn" onclick="filterReviews('hidden',this)">مخفية</button>
             <button class="filter-btn" onclick="filterReviews('5star',this)">5 نجوم</button>
+            <button class="filter-btn" onclick="filterReviews('guest',this)">من زوار (خاصة)</button>
+            <button class="filter-btn" onclick="filterReviews('noreply',this)">بلا ردّ</button>
           </div>
           <div id="reviewsList" class="card-list"></div>
+        </div>
+      </div>
+
+      <!-- ADS -->
+      <div id="tab-ads" class="tab-panel">
+        <div class="sec">
+          <div class="sec-title"><i class="fa-solid fa-bullhorn"></i> الإعلانات</div>
+          <p class="pf-hint">تظهر الإعلانات في الموقع في مكانين: <b>شريط</b> متحرك أسفل الواجهة الرئيسية، و<b>نافذة منبثقة</b> تظهر للزائر مرة واحدة في اليوم لكل إعلان. كل شيء من هنا: النص بالعربية والإنجليزية، الصورة، الألوان، الرابط، تاريخ البدء والانتهاء، الترتيب، والتشغيل والإيقاف. التغيير يظهر في الموقع خلال دقيقة.</p>
+          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+            <div class="toggle-wrap" style="margin:0">
+              <label class="toggle"><input type="checkbox" id="adMaster" onchange="adMasterSave()"><span class="toggle-sl"></span></label>
+              <span class="toggle-lbl">عرض الإعلانات في الموقع (مفتاح عام لكل الإعلانات)</span>
+            </div>
+            <span id="adCount" class="badge badge-info"></span>
+            <button onclick="adNew()" class="btn btn-c" id="adNewBtn"><i class="fa-solid fa-plus"></i> إعلان جديد</button>
+          </div>
+          <div id="adList" class="card-list"></div>
+        </div>
+
+        <div class="sec" id="adFormSec" style="display:none">
+          <div class="sec-title" id="adFormTitle"><i class="fa-solid fa-pen"></i> إعلان جديد</div>
+          <input type="hidden" id="adFId">
+          <div class="form-row" style="margin-bottom:10px">
+            <div style="flex:1;min-width:160px"><label class="form-label">مكان الظهور</label>
+              <select id="adFPlace" class="adm-sel" oninput="adPrev()"><option value="banner">شريط في الصفحة الرئيسية</option><option value="popup">نافذة منبثقة (مرة في اليوم)</option></select></div>
+            <div style="flex:1;min-width:120px"><label class="form-label">الترتيب (الأصغر أولاً)</label><input type="number" id="adFOrder" class="adm-inp" min="0" max="999" value="1"></div>
+            <div class="toggle-wrap" style="align-self:flex-end;padding-bottom:8px">
+              <label class="toggle"><input type="checkbox" id="adFOn" checked><span class="toggle-sl"></span></label>
+              <span class="toggle-lbl">يعمل</span>
+            </div>
+          </div>
+          <div class="form-row" style="margin-bottom:10px">
+            <div style="flex:1;min-width:200px"><label class="form-label">العنوان (عربي)</label><input type="text" id="adFTitle" class="adm-inp" maxlength="80" oninput="adPrev()" placeholder="مثال: خصم نهاية الأسبوع"></div>
+            <div style="flex:1;min-width:200px"><label class="form-label">العنوان (English — اختياري)</label><input type="text" id="adFTitleEn" class="adm-inp" maxlength="80" dir="ltr" oninput="adPrev()"></div>
+          </div>
+          <div class="form-row" style="margin-bottom:10px">
+            <div style="flex:1;min-width:200px"><label class="form-label">النص (عربي)</label><textarea id="adFText" class="adm-ta" maxlength="220" rows="2" oninput="adPrev()"></textarea></div>
+            <div style="flex:1;min-width:200px"><label class="form-label">النص (English — اختياري)</label><textarea id="adFTextEn" class="adm-ta" maxlength="220" rows="2" dir="ltr" oninput="adPrev()"></textarea></div>
+          </div>
+          <div class="form-row" style="margin-bottom:10px">
+            <div style="flex:1;min-width:160px"><label class="form-label">نص الزر (عربي)</label><input type="text" id="adFCta" class="adm-inp" maxlength="30" oninput="adPrev()" placeholder="تسوّق الآن"></div>
+            <div style="flex:1;min-width:160px"><label class="form-label">نص الزر (English)</label><input type="text" id="adFCtaEn" class="adm-inp" maxlength="30" dir="ltr" oninput="adPrev()" placeholder="Shop now"></div>
+          </div>
+          <div class="form-row" style="margin-bottom:10px">
+            <div style="flex:1;min-width:200px"><label class="form-label">عند الضغط على الإعلان</label>
+              <select id="adFLinkK" class="adm-sel" onchange="adLinkUi();adPrev()">
+                <option value="none">لا شيء (للعرض فقط)</option><option value="shop">يفتح المتجر</option><option value="cat">يفتح قسماً</option>
+                <option value="prod">يفتح منتجاً</option><option value="url">رابط خارجي (https)</option><option value="wa">واتساب المتجر برسالة جاهزة</option>
+              </select></div>
+            <div style="flex:2;min-width:220px" id="adFLinkBox">
+              <label class="form-label" id="adFLinkLbl">القيمة</label>
+              <select id="adFLinkSel" class="adm-sel" style="display:none"></select>
+              <input type="text" id="adFLinkV" class="adm-inp" style="display:none" dir="ltr" maxlength="150">
+            </div>
+          </div>
+          <div class="form-row" style="margin-bottom:10px">
+            <div style="flex:1;min-width:130px"><label class="form-label">لون البداية</label><input type="color" id="adFC1" value="#7a0f26" oninput="adPrev()" style="width:100%;height:40px;background:var(--bg);border:1px solid var(--brd);padding:3px"></div>
+            <div style="flex:1;min-width:130px"><label class="form-label">لون النهاية</label><input type="color" id="adFC2" value="#14090d" oninput="adPrev()" style="width:100%;height:40px;background:var(--bg);border:1px solid var(--brd);padding:3px"></div>
+            <div style="flex:1;min-width:150px"><label class="form-label">يبدأ في (اختياري)</label><input type="date" id="adFStart" class="adm-inp"></div>
+            <div style="flex:1;min-width:150px"><label class="form-label">ينتهي في (اختياري — اليوم الأخير)</label><input type="date" id="adFEnd" class="adm-inp"></div>
+          </div>
+          <div style="margin-bottom:10px">
+            <label class="form-label">صورة الإعلان (اختيارية — تُصغَّر تلقائياً)</label>
+            <input type="hidden" id="adFImgUrl">
+            <input type="file" id="adFImgFile" accept="image/png,image/jpeg,image/webp" onchange="adImgPick(this)" class="adm-inp">
+            <div id="adFImgPrev" style="margin-top:8px"></div>
+            <div class="pf-hint" id="adFImgState"></div>
+          </div>
+          <label class="form-label">معاينة (هكذا يظهر في الموقع)</label>
+          <div id="adFPrev" class="ap-prev"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+            <button class="btn btn-c" id="adSaveBtn" onclick="adSave()"><i class="fa-solid fa-floppy-disk"></i> حفظ الإعلان</button>
+            <button class="btn btn-o" onclick="adCancel()">إلغاء</button>
+          </div>
         </div>
       </div>
 
@@ -1307,6 +1388,37 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
   </div>
 </div>
 
+<!-- HAND DELIVERY: place + time, sent to the customer's phone -->
+<div id="handModal" class="adm-modal-ov hidden">
+  <div class="adm-modal">
+    <button class="adm-modal-x" onclick="hdClose()" aria-label="إغلاق">✕</button>
+    <div class="adm-modal-title"><i class="fa-solid fa-handshake" style="color:var(--green)"></i> ترتيب التسليم يداً بيد</div>
+    <p style="font-size:12px;color:var(--mid);margin-bottom:4px">الطلب: <strong id="hmOrder" style="color:var(--text)"></strong></p>
+    <div class="ord-phone ord-phone-modal"><i class="fa-solid fa-phone"></i><span class="ord-phone-num" id="hmPhone" dir="ltr"></span></div>
+    <label class="form-label">مكان التسليم</label>
+    <input type="text" id="hmPlace" class="adm-inp" maxlength="120" placeholder="مثال: أمام مقهى … ، وسط تلمسان" oninput="hdRefresh()">
+    <div style="display:flex;gap:10px">
+      <div style="flex:1"><label class="form-label">اليوم</label><input type="date" id="hmDate" class="adm-inp" onchange="hdRefresh()"></div>
+      <div style="flex:1"><label class="form-label">الساعة</label><input type="time" id="hmTime" class="adm-inp" onchange="hdRefresh()"></div>
+    </div>
+    <label class="form-label">ملاحظة للزبون (اختياري)</label>
+    <input type="text" id="hmNote" class="adm-inp" maxlength="150" placeholder="مثال: أحضر هاتفك، أنا بسترة سوداء" oninput="hdRefresh()">
+    <label class="form-label">الرسالة التي تصل إلى رقمه — تُكتب تلقائياً (يمكنك تعديلها) <a href="javascript:void(0)" onclick="hdRefresh(true)" style="color:var(--cyan);font-size:11px">↻ إعادة الكتابة</a></label>
+    <textarea id="hmMsg" class="adm-inp" rows="8" maxlength="900" oninput="this.dataset.manual='1';hdRefresh()"></textarea>
+    <div class="toggle-wrap" id="hmNotifyRow" style="margin:6px 0 10px"><label class="toggle"><input type="checkbox" id="hmNotify"><span class="toggle-sl"></span></label><span class="toggle-lbl">أخبره أيضاً داخل حسابه في الموقع (إشعار)</span></div>
+    <div id="hmStatus" class="pf-hint" style="color:var(--red);min-height:16px"></div>
+    <div class="hm-send">
+      <a id="hmWa" class="btn btn-g" target="_blank" rel="noopener" onclick="return hdGo('wa',event)"><i class="fa-brands fa-whatsapp"></i> أرسل واتساب</a>
+      <a id="hmSms" class="btn btn-c" onclick="return hdGo('sms',event)"><i class="fa-solid fa-comment-sms"></i> أرسل SMS</a>
+    </div>
+    <div class="hm-send" style="margin-top:8px">
+      <button type="button" class="btn btn-o" onclick="hdCopy()"><i class="fa-solid fa-copy"></i> نسخ الرسالة</button>
+      <button type="button" class="btn btn-o" onclick="hdSaveOnly()"><i class="fa-solid fa-floppy-disk"></i> حفظ فقط</button>
+    </div>
+    <p class="push-note" style="margin-top:8px">الروابط تفتح واتساب أو الرسائل في هاتفك والرسالة جاهزة، فتضغط «إرسال» هناك. يُحفظ الترتيب في الطلب تلقائياً.</p>
+  </div>
+</div>
+
 <!-- USER MODAL -->
 <div id="userModal" class="adm-modal-ov hidden">
   <div class="adm-modal">
@@ -1340,6 +1452,9 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 <script src="econ.js" defer></script>
 <script src="admin.js" defer></script>
 <script src="admin-eco.js" defer></script>
+<script src="admin-hand.js" defer></script>
+<script src="admin-ads.js" defer></script>
+<script src="admin-fx.js" defer></script>
 <script src="admin-fraud.js" defer></script>
 </body>
 </html>
