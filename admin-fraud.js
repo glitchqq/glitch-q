@@ -231,12 +231,12 @@ function frResetCfg() {
 
 /* Before an order is delivered: if the engine put it on hold, show why and ask the owner to confirm he checked BaridiMob.
    → { ok:false } = stop (nothing was changed) · { ok:true, release:true } = go on and lift the hold · { ok:true, release:false } = not held. */
-async function frGate(orderId) {
+async function frGate(orderId, cash) {
   if (!orderId) return { ok: true, release: false };
   let d = null;
   try { const s = await db.collection('orders').doc(orderId).get(); d = s.exists ? s.data() : null; } catch (e) { return { ok: true, release: false }; }
   if (!d || d.hold !== true) return { ok: true, release: false };
   const why = frWhy(d.risk && d.risk.why).join('، ') || 'خطر مرتفع';
-  const yes = confirm(`⚠️ هذا الطلب محجوز بواسطة مكافحة الاحتيال.\nالسبب: ${why}\n\nافتح BaridiMob وتأكد أن ${(Number(d.totalDZD) || 0).toLocaleString()} دج وصلت فعلاً من هذا الزبون قبل أن ترسل الكود.\n\nتأكدت وأريد المتابعة؟`);
+  const yes = confirm(`⚠️ هذا الطلب محجوز بواسطة مكافحة الاحتيال.\nالسبب: ${why}\n\n${cash ? 'تأكد أنك تستلم ' + (Number(d.totalDZD) || 0).toLocaleString() + ' دج نقداً من هذا الزبون وجهاً لوجه قبل تسجيل التسليم.' : 'افتح BaridiMob وتأكد أن ' + (Number(d.totalDZD) || 0).toLocaleString() + ' دج وصلت فعلاً من هذا الزبون قبل أن ترسل الكود.'}\n\nتأكدت وأريد المتابعة؟`);
   return yes ? { ok: true, release: true } : { ok: false, release: false };
 }

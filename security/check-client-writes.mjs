@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 const allowedKeys = new Set(['nick', 'avatar', 'prefs.favCat', 'prefs.hideLb', 'prefs.loginAlerts', 'devices', 'region', 'currency', 'symbol', 'badges']);
 const createKeys = new Set(['firstName', 'lastName', 'name', 'email', 'points', 'notifications', 'favorites', 'orders', 'ratings', 'spins', 'gifts', 'shares', 'streak', 'referrals', 'totalSpend', 'lastLogin', 'badges', 'claimedMilestones', 'uid_short', 'region', 'created']);
 let bad = 0;
-for (const f of ['script.js', 'account.js', 'fx.js']) {
+for (const f of ['script.js', 'account.js', 'fx.js', 'social.js']) {
   const src = readFileSync(new URL('../' + f, import.meta.url), 'utf8');
   for (const m of src.matchAll(/collection\('([a-z_]+)'\)(?:\.doc\([^)]*\))?\.(set|update|delete|add)\(/g)) {
     const [, col, op] = m; const at = src.slice(0, m.index).split('\n').length;

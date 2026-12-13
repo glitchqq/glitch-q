@@ -82,6 +82,9 @@ export default {
         '/order/track':            () => handleOrderTrack(request, env, cors),
         '/report/create':          () => handleReportCreate(request, env, cors),
         '/rating/create':          () => handleRatingCreate(request, env, cors),
+        '/reviews':                () => handleReviews(request, env, cors),
+        '/ads':                    () => handleAds(request, env, cors),
+        '/ads/hit':                () => handleAdHit(request, env, cors),
         '/newsletter/subscribe':   () => handleNewsletter(request, env, cors),
         '/account/streak':         () => handleStreak(request, env, cors),
         '/account/spin':           () => handleSpin(request, env, cors),
@@ -159,6 +162,10 @@ function hit(key, max, windowMs) {
   return e.c > max;
 }
 
+/* older versions of the shop sent comments HTML-escaped (&amp; &#x27; …): turn those five back into plain characters — every place that shows a review writes it as text, never as HTML */
+function unsan(s) {
+  return String(s == null ? '' : s).replace(/&#x2F;/g, '/').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
 function cleanText(s, max) {
   return String(s == null ? '' : s)
     .replace(/[\u0000-\u001f\u007f‎‏‪-‮]/g, ' ')
@@ -2202,6 +2209,28 @@ async function handleAdminNewsletter(request, env, cors) {
   return json({ ok: true, sent, remaining: todo.length - sent, already: valid.length - todo.length, total: valid.length }, 200, cors);
 }
 
+/* A public comment that carries a link, an e-mail address, a phone number or a word the name filter refuses is not refused: it is HELD
+   (hidden:true, held:true) and waits for the owner's decision in the panel. The customer is told it is waiting. */
+const RE_REVIEW_SPAM = /https?:\/\/|www\.|\b[a-z0-9-]{2,}\.(?:com|net|org|dz|info|xyz|me|io|co|ly|tk|ru|cn)\b|[a-z0-9._-]+@[a-z0-9-]+|(?:\d[\s.\-()]*){8,}/i;
+function reviewHeld(text) {
+  const t = String(text || '');
+  if (!t) return false;
+  const ascii = t.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, c => String(c.charCodeAt(0) - 0x6f0));
+  return RE_REVIEW_SPAM.test(ascii) || NF.bad(t);
+}
+/* the name shown next to a public review: same rules as the leaderboard (nickname, or first name + the initial of the last), never an e-mail,
+   never a name the filter refuses, and nothing at all («زبون») for a customer who chose to stay off public lists */
+function publicNameOf(u) {
+  u = u || {};
+  if (u.prefs && u.prefs.hideLb === true) return '';
+  let nick = cleanText(u.nick, 20);
+  if (NICK_BLOCK.test(nick)) nick = '';
+  const first = cleanText(u.firstName || u.name, 30), last = cleanText(u.lastName, 30);
+  if (NF.bad(nick) || NF.bad(first) || NF.bad(last)) return '';
+  const name = nick || (first + (last ? ' ' + last[0] + '.' : ''));
+  return /@/.test(name) ? '' : name;
+}
+let _rv = null, _rvExp = 0;
 async function handleRatingCreate(request, env, cors) {
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
   if (hit('rt:' + clientIp(request), 5, 3600000)) return json({ error: 'Too many requests' }, 429, cors);
@@ -2211,13 +2240,127 @@ async function handleRatingCreate(request, env, cors) {
   if (!(rating >= 1 && rating <= 5)) return json({ error: 'Invalid rating' }, 400, cors);
   const a = await who(body.idToken, env, cors, true);
   if (a.err) return a.err;
-  const uid = a.claims ? a.claims.sub : 'guest';
-  const userName = a.claims ? cleanText(a.claims.name || '', 60) : '';
-  await fsCommit(env, [fsWrite(env, `ratings/${randomId(20)}`, {
-    fields: { rating, comment: cleanText(body.comment, 300), userId: uid, userName, date: dzDate(), hidden: false },
-    transforms: { serverTime: ['ts'] }, precondition: { exists: false },
-  })]);
-  if (a.claims) await fsCommit(env, [fsWrite(env, `users/${uid}`, { fields: {}, transforms: { inc: { ratings: 1 } }, precondition: { exists: true } })]);
+  const comment = cleanText(unsan(body.comment), 300);
+  if (!a.claims) {
+    // a visitor without an account: the stars reach the owner as private feedback and are never shown on the site
+    await fsCommit(env, [fsWrite(env, `ratings/${randomId(20)}`, {
+      fields: { rating, comment, userId: 'guest', userName: '', date: dzDate(), hidden: false, pub: false },
+      transforms: { serverTime: ['ts'] }, precondition: { exists: false },
+    })]);
+    return json({ ok: true, public: false }, 200, cors);
+  }
+  const uid = a.claims.sub;
+  if (hit('rtu:' + uid, 6, 3600000)) return json({ error: 'Too many requests' }, 429, cors);
+  if (await isBanned(env, uid)) return json({ error: 'Forbidden' }, 403, cors);
+  // one review per customer: a new one replaces the old (the owner's reply and hide decision are kept)
+  const [prev, ud, done] = await Promise.all([
+    fsGet(env, `ratings/${uid}`).catch(() => ({ exists: false })),
+    fsGet(env, `users/${uid}`).catch(() => ({ exists: false })),
+    fsQuery(env, 'orders', { filters: [['userId', 'EQUAL', uid], ['status', 'EQUAL', 'done']], limit: 1 }).catch(() => []),
+  ]);
+  const held = reviewHeld(comment);
+  const fields = {
+    rating, comment, userId: uid, userName: cleanText(a.claims.name || '', 60), pubName: publicNameOf(ud.exists ? ud.data : {}),
+    date: dzDay(), pub: true, verified: done.length > 0, edited: !!prev.exists, held,
+  };
+  if (held) fields.hidden = true;
+  else if (!prev.exists) fields.hidden = false;
+  const w = await fsCommit(env, [fsWrite(env, `ratings/${uid}`, { fields, transforms: { serverTime: ['ts'] } })]);
+  if (!w.ok) return json({ error: 'Could not save the review' }, 503, cors);
+  if (!prev.exists) await fsCommit(env, [fsWrite(env, `users/${uid}`, { fields: {}, transforms: { inc: { ratings: 1 } }, precondition: { exists: true } })]);
+  _rv = null;
+  return json({ ok: true, public: !held && !(prev.exists && prev.data && prev.data.hidden === true), held, edited: !!prev.exists }, 200, cors);
+}
+
+/* GET /reviews — what the shop shows: the average, the count, the spread of stars and the latest comments (public ones only: not hidden, not
+   waiting for the owner, not a visitor's private feedback). Cached for a minute. */
+async function handleReviews(request, env, cors) {
+  if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405, cors);
+  if (hit('rv:' + clientIp(request), 60, 60000)) return json({ error: 'Too many requests' }, 429, cors);
+  const ch = { ...cors, 'Cache-Control': 'public, max-age=60' };
+  if (_rv && Date.now() < _rvExp) return json(_rv, 200, ch);
+  let rows;
+  try { rows = await fsQuery(env, 'ratings', { order: ['ts', 'DESCENDING'], limit: 300 }); }
+  catch { return json({ error: 'Try again' }, 503, cors); }
+  const dist = [0, 0, 0, 0, 0], items = [];
+  let sum = 0, n = 0;
+  for (const r of rows) {
+    const d = r.data || {}, rt = Math.floor(Number(d.rating));
+    if (!(rt >= 1 && rt <= 5)) continue;
+    if (d.hidden === true || d.pub === false || !d.userId || d.userId === 'guest') continue;
+    dist[rt - 1]++; sum += rt; n++;
+    const c = cleanText(unsan(d.comment), 300);
+    if (c && items.length < 30) {
+      const nm = cleanText(d.pubName, 30);
+      items.push({ n: nm && !NF.bad(nm) ? nm : '', r: rt, c, d: /^\d{4}-\d{2}-\d{2}$/.test(String(d.date || '')) ? d.date : '', v: d.verified === true, re: d.reply && typeof d.reply === 'object' ? cleanText(d.reply.text, 300) : '' });
+    }
+  }
+  _rv = { ok: true, count: n, avg: n ? Math.round(sum / n * 10) / 10 : 0, dist, items };
+  _rvExp = Date.now() + 60000;
+  return json(_rv, 200, ch);
+}
+
+/* ═══════════════════════════════════════
+   ADS — the owner writes them in the panel (settings/ads); the shop reads them here, already checked.
+   An ad is shown only while it is switched on and today (Algeria) is inside its dates. Nothing the panel stored is trusted blindly:
+   every field is cut to length, colours must be #rrggbb, the picture must be an https link, and a link is one of five fixed kinds
+   (none / shop / section / product / https address) — so an ad can never carry a script or a javascript: address.
+═══════════════════════════════════════ */
+const RE_AD_ID = /^[a-z0-9][a-z0-9_-]{0,23}$/;
+const RE_HEX = /^#[0-9a-fA-F]{6}$/;
+const RE_DATE = /^\d{4}-\d{2}-\d{2}$/;
+function adHttps(u) { const x = String(u || '').trim(); return /^https:\/\/[^\s"'<>\\]{4,400}$/.test(x) ? x : ''; }
+function cleanAd(x) {
+  if (!x || typeof x !== 'object') return null;
+  const id = String(x.id || '');
+  if (!RE_AD_ID.test(id)) return null;
+  const l = x.link && typeof x.link === 'object' ? x.link : {};
+  let link = { k: 'none', v: '' };
+  if (l.k === 'shop') link = { k: 'shop', v: '' };
+  else if ((l.k === 'cat' || l.k === 'prod') && /^[A-Za-z0-9_-]{1,60}$/.test(String(l.v || ''))) link = { k: l.k, v: String(l.v) };
+  else if (l.k === 'url' && adHttps(l.v)) link = { k: 'url', v: adHttps(l.v) };
+  else if (l.k === 'wa') link = { k: 'wa', v: cleanText(l.v, 150) };
+  return {
+    id, on: x.on !== false, place: x.place === 'popup' ? 'popup' : 'banner',
+    title: cleanText(x.title, 80), titleEn: cleanText(x.titleEn, 80), text: cleanText(x.text, 220), textEn: cleanText(x.textEn, 220),
+    cta: cleanText(x.cta, 30), ctaEn: cleanText(x.ctaEn, 30), img: adHttps(x.img),
+    c1: RE_HEX.test(String(x.c1 || '')) ? x.c1 : '#7a0f26', c2: RE_HEX.test(String(x.c2 || '')) ? x.c2 : '#14090d',
+    start: RE_DATE.test(String(x.start || '')) ? x.start : '', end: RE_DATE.test(String(x.end || '')) ? x.end : '',
+    order: Math.max(0, Math.min(999, Math.floor(Number(x.order)) || 0)), link,
+  };
+}
+let _ads = null, _adsExp = 0;
+async function loadAds(env) {
+  if (_ads && Date.now() < _adsExp) return _ads;
+  const d = await fsGet(env, 'settings/ads');
+  const raw = d.exists && Array.isArray(d.data.items) ? d.data.items : [];
+  const list = raw.slice(0, 12).map(cleanAd).filter(Boolean);
+  _ads = { all: list, off: d.exists && d.data.on === false };
+  _adsExp = Date.now() + 60000;
+  return _ads;
+}
+function adLive(a, today) { return a.on && (!a.start || a.start <= today) && (!a.end || a.end >= today); }
+async function handleAds(request, env, cors) {
+  if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405, cors);
+  if (hit('ads:' + clientIp(request), 60, 60000)) return json({ error: 'Too many requests' }, 429, cors);
+  let st;
+  try { st = await loadAds(env); } catch { return json({ error: 'Try again' }, 503, cors); }
+  const today = dzDay();
+  const ads = st.off ? [] : st.all.filter(a => adLive(a, today)).sort((a, b) => a.order - b.order);
+  return json({ ok: true, ads }, 200, { ...cors, 'Cache-Control': 'public, max-age=60' });
+}
+/* one view / one click of a LIVE ad (counted in ad_stats/<id>, readable by the owner only) */
+async function handleAdHit(request, env, cors) {
+  if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
+  if (hit('adh:' + clientIp(request), 120, 600000)) return json({ error: 'Too many requests' }, 429, cors);
+  const body = await readJson(request, 512);
+  const id = body && String(body.id || ''), k = body && body.k === 'c' ? 'c' : body && body.k === 'v' ? 'v' : '';
+  if (!k || !RE_AD_ID.test(id)) return json({ error: 'Invalid data' }, 400, cors);
+  let st;
+  try { st = await loadAds(env); } catch { return json({ ok: true }, 200, cors); }
+  const today = dzDay();
+  if (st.off || !st.all.some(a => a.id === id && adLive(a, today))) return json({ ok: true }, 200, cors);   // an unknown or finished ad is not counted (and creates nothing)
+  await fsCommit(env, [fsWrite(env, `ad_stats/${id}`, { fields: {}, transforms: { inc: { [k]: 1 } } })]).catch(() => {});
   return json({ ok: true }, 200, cors);
 }
 
@@ -2590,7 +2733,7 @@ function maskEmail(e) {
   const [u, d] = String(e).split('@');
   return (u.length <= 2 ? u[0] + '*' : u.slice(0, 2) + '***') + '@' + d;
 }
-const WORKER_V = 21;
+const WORKER_V = 22;
 const MAIL_FROM = { name: 'Glitch Q', email: 'glitchq1q@gmail.com' };
 // A rolling record of the last 40 mails (mail_log/recent — owner/Worker only by the catch-all rule): kind, ok, Brevo's status, a short reason,
 // a MASKED address. It is what the owner reads in the panel's "System check" when "the mail did not arrive". Best effort: never throws.
