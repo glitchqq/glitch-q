@@ -239,11 +239,32 @@ function renderAttention(orders,users,reports){
 }
 
 /* ══ ORDERS ══ */
-async function loadOrders(){
-  const el=document.getElementById('ordersList');el.innerHTML=loading();
-  try{const snap=await db.collection('orders').orderBy('ts','desc').limit(ordersLoaded).get();allOrders=snap.docs.map(d=>({id:d.id,...d.data()}));renderOrders();}
-  catch(e){el.innerHTML=errState('خطأ في تحميل الطلبات');}
+/* the list = the latest orders by time + EVERY pending order + every hand-to-hand order, merged: a pending order can never hide behind the time sort,
+   a missing timestamp or the page size, and the pending badge always equals what the list shows */
+let _ordAt=0,_ordBusy=false;
+const ordKey=o=>(o.ts&&o.ts.toMillis?o.ts.toMillis():0)||Date.parse(String(o.date||'').replace(/\//g,'-'))||0;
+function ordersTabOn(){return !!document.getElementById('tab-orders')?.classList.contains('on');}
+function syncPendBadge(n){const b=document.getElementById('sbPendingBadge');if(b)b.textContent=n;try{mnSync();}catch(e){}}
+async function loadOrders(silent){
+  const el=document.getElementById('ordersList');if(_ordBusy)return;
+  if(!(silent&&allOrders.length))el.innerHTML=loading();
+  _ordBusy=true;
+  try{
+    const O=db.collection('orders');
+    const[a,b,c]=await Promise.all([O.orderBy('ts','desc').limit(ordersLoaded).get(),O.where('status','==','pending').limit(200).get().catch(()=>null),O.where('paymentMethod','==','hand').limit(100).get().catch(()=>null)]);
+    const m=new Map();[a,b,c].forEach(sn=>sn&&sn.docs.forEach(d=>m.set(d.id,{id:d.id,...d.data()})));
+    allOrders=[...m.values()].sort((x,y)=>ordKey(y)-ordKey(x));
+    _ordAt=Date.now();syncPendBadge(allOrders.filter(o=>o.status==='pending').length);renderOrders();
+  }
+  catch(e){if(!(silent&&allOrders.length))el.innerHTML=errState('خطأ في تحميل الطلبات');}
+  finally{_ordBusy=false;}
 }
+/* keeping it fresh without a tap: a change in the live feed, or coming back to the panel after it sat in the background */
+let _ordT=null;
+function ordersSoon(ms){clearTimeout(_ordT);_ordT=setTimeout(()=>{if(ordersTabOn())loadOrders(true);},ms||900);}
+async function pendBadgeRefresh(){try{const sn=await db.collection('orders').where('status','==','pending').limit(200).get();syncPendBadge(sn.size);}catch(e){}}
+function ordersWake(){if(document.hidden||!auth.currentUser)return;if(ordersTabOn()){if(Date.now()-_ordAt>15000)loadOrders(true);}else pendBadgeRefresh();}
+document.addEventListener('visibilitychange',ordersWake);window.addEventListener('focus',ordersWake);window.addEventListener('pageshow',ordersWake);
 function loadMoreOrders(){ordersLoaded+=20;loadOrders();}
 
 function renderOrders(){
@@ -1040,6 +1061,7 @@ function watchOrders(){
       if(o.status==='pending'&&ms>Date.now()-600000)fresh.push({id:c.doc.id,o});   /* an old order sliding into view (after a delete) is not news */
     });
     snap.docs.forEach(d=>_ordSeen.add(d.id));
+    {const real=snap.docChanges().filter(c=>!c.doc.metadata.hasPendingWrites);if(real.length){if(ordersTabOn())ordersSoon(900);else if(real.some(c=>c.type==='added'))setTimeout(pendBadgeRefresh,900);}}
     if(fresh.length){const f=fresh[0].o;orderAlert(fresh[0].id,(fresh.length>1?fresh.length+' طلبات جديدة — ':'')+String(f.product||'').slice(0,80)+' · '+(Number(f.totalDZD)||0).toLocaleString()+' دج',fresh.length);}
   },e=>{console.error('orders watch',e);_ordUnsub=null;});
 }
