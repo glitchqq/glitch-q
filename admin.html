@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://glitchq-proxy.kadirom7k777.workers.dev wss://*.firebaseio.com; frame-src https://*.firebaseapp.com https://accounts.google.com https://apis.google.com; object-src 'none'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' https://cdnjs.cloudflare.com https://fonts.gstatic.com; img-src 'self' https: data: blob:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://glitchq-proxy.kadirom7k777.workers.dev wss://*.firebaseio.com; frame-src https://*.firebaseapp.com https://accounts.google.com https://apis.google.com; object-src 'none'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
 <meta name="referrer" content="no-referrer">
 <style id="antiClick">html{display:none!important}</style>
 <script>if(window.top===window.self){document.getElementById('antiClick').remove();}else{try{window.top.location=window.self.location;}catch(e){}}</script>
@@ -981,6 +981,17 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
         <div class="sec" id="adFormSec" style="display:none">
           <div class="sec-title" id="adFormTitle"><i class="fa-solid fa-pen"></i> إعلان جديد</div>
           <input type="hidden" id="adFId">
+          <div class="ad-ai" id="adAiBox">
+            <label class="form-label"><i class="fa-solid fa-wand-magic-sparkles"></i> المساعد الذكي — يكتب لك الإعلان كاملاً</label>
+            <textarea id="adAiBrief" class="adm-ta" rows="2" maxlength="600" placeholder="اشرح الفكرة بكلماتك. مثال: خصم 10% على بطاقات PSN 20€ هذا الأسبوع، أريده جذاباً للشباب"></textarea>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+              <button type="button" class="btn btn-c btn-sm" id="adAiBtn" onclick="adAiGo(false)"><i class="fa-solid fa-wand-magic-sparkles"></i> اكتب لي الإعلان</button>
+              <button type="button" class="btn btn-o btn-sm" id="adAiBtn2" onclick="adAiGo(true)">حسّن ما كتبتُه</button>
+              <button type="button" class="btn btn-o btn-sm" id="adAiUndo" onclick="adAiUndo()" style="display:none">تراجع عن اقتراحه</button>
+            </div>
+            <div id="adAiMsg" class="ai-msg"></div>
+            <div class="pf-hint">يكتب العنوان والنص وزر الدعوة بالعربية والإنجليزية ويقترح لونين ومكان الظهور. لا يحفظ ولا ينشر شيئاً: تراجع ما كتب ثم اضغط «حفظ الإعلان». الرابط والصورة والتواريخ تختارها أنت.</div>
+          </div>
           <div class="form-row" style="margin-bottom:10px">
             <div style="flex:1;min-width:160px"><label class="form-label">مكان الظهور</label>
               <select id="adFPlace" class="adm-sel" oninput="adPrev()"><option value="banner">شريط في الصفحة الرئيسية</option><option value="popup">نافذة منبثقة (مرة في اليوم)</option></select></div>
@@ -1454,6 +1465,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 <script src="admin-eco.js" defer></script>
 <script src="admin-hand.js" defer></script>
 <script src="admin-ads.js" defer></script>
+<script src="admin-update.js" defer></script>
 <script src="admin-fx.js" defer></script>
 <script src="admin-fraud.js" defer></script>
 </body>

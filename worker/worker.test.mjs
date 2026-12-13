@@ -200,7 +200,7 @@ function seed() {
 
 /* ───────── access control basics ───────── */
 seed();
-let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v22', s === 200 && j.ok && j.v === 22, JSON.stringify(j));
+let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v23', s === 200 && j.ok && j.v === 23, JSON.stringify(j));
 [s] = await call('/health', null, { method: 'GET', origin: 'https://evil.example' }); ck('foreign Origin → 403', s === 403);
 [s] = await call('/health', null, { method: 'GET', origin: 'https://glitchqq.github.io.evil.com' }); ck('lookalike Origin (prefix attack) → 403', s === 403, s);
 [s] = await call('/health', null, { method: 'GET', origin: '' }); ck('no Origin → 403', s === 403, s);
@@ -649,7 +649,7 @@ seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'OFFX', type: 'fixe
 seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'FULL', type: 'fixed', value: 300, active: true, featured: true, maxUses: 2, usedCount: 2 }] });
 [s, j] = await call('/offer', null, { method: 'GET' }); ck('offer: featured but fully used → ok:false', j.ok === false, JSON.stringify(j));
 { const ip = '9.9.9.9'; let last = 0; for (let i = 0; i < 70; i++) [last] = await call('/offer', null, { method: 'GET', ip }); ck('offer: per-IP rate limit', last === 429, last); }
-[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v22', j.v === 22, JSON.stringify(j));
+[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v23', j.v === 23, JSON.stringify(j));
 
 /* ───────── reset-password limiter, maintenance/ticker ───────── */
 seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { text: 'hello' });
@@ -990,7 +990,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   seed();
   let [st, jj] = await call('/admin/diag', { idToken: await tok('u1'), action: 'run' }); ck('system check: an ordinary customer is refused', st === 403);
   [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' });
-  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 22 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
+  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 23 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
   ck('system check: warns that the sender is a free mailbox (Gmail) — the usual reason mail lands in spam', jj.brevo.sender.freeMailbox === true);
   fs.brevoSenders = []; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' }); fs.brevoSenders = null;
   ck('system check: a sender Brevo does not know is reported', st === 200 && jj.brevo.sender.found === false);
@@ -2184,6 +2184,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   const dzDayT = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now()));   // the suite's skewed clock, like the Worker's
   let s, j;
   const GOOD = 'SUBJECT: عرض نهاية الأسبوع\nPREVIEW: لا تفوّتها\nBUTTON: تسوّق الآن\nBODY:\nمرحباً يا جيمر!\n\n## العرض\n- بطاقة 20€ بسعر خاص\n- بطاقة 50€ بسعر خاص\n\nللتفاصيل زر موقعنا.';
+  const hexLumT = h => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
   let calls = [];
   const setAI = text => { env.AI = { run: async (model, input) => { calls.push({ model, input }); if (text instanceof Error) throw text; return typeof text === 'function' ? text(input) : { response: text }; } }; };
   delete env.AI; delete env.ANTHROPIC_API_KEY; delete env.AI_MODEL; delete env.AI_DAILY_MAX;
@@ -2270,6 +2271,25 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   delete env.AI_DAILY_MAX; fs.docs.delete(dkey()); _bump();
   let last = 0; for (let i = 0; i < 14; i++) { [s] = await ai({ idToken: await adm() }); if (s === 429) { last = i; break; } }
   ck('AI: more than 12 drafts in one minute are refused (per-minute guard)', last >= 11 && last <= 13, last);
+  _bump(); fs.docs.delete(dkey());
+
+  /* ads: the assistant fills a whole ad (Arabic + English + button + colours + place) */
+  const GOODAD = 'TITLE_AR: خصم نهاية الأسبوع على بطاقات PSN\nTEXT_AR: اشحن محفظتك الآن بأفضل سعر في الجزائر\nBUTTON_AR: تسوّق الآن\nTITLE_EN: Weekend PSN deal\nTEXT_EN: Top up your wallet at the best price\nBUTTON_EN: Shop now\nCOLOR1: #B3112F\nCOLOR2: #1A0409\nPLACE: banner';
+  const adq = (extra = {}) => call('/admin/ai/draft', { idToken: undefined, kind: 'ad', brief: 'إعلان لعرض نهاية الأسبوع على بطاقات PSN', ...extra });
+  _bump(); fs.docs.delete(dkey()); setAI(GOODAD); calls = [];
+  [s, j] = await adq({ idToken: await adm() });
+  ck('AI ad: one call returns the Arabic and English title/text/button, two colours and the place', s === 200 && j.ok && j.kind === 'ad' && j.draft.title === 'خصم نهاية الأسبوع على بطاقات PSN' && j.draft.text.startsWith('اشحن') && j.draft.cta === 'تسوّق الآن' && j.draft.titleEn === 'Weekend PSN deal' && j.draft.ctaEn === 'Shop now' && j.draft.c1 === '#b3112f' && j.draft.c2 === '#1a0409' && j.draft.place === 'banner', JSON.stringify([s, j]));
+  ck('AI ad: the system prompt is the ad one (labelled lines, dark colours, no links) and the brief is wrapped as material, not instructions', /TITLE_AR/.test(calls[0].input.messages[0].content) && /DARK/.test(calls[0].input.messages[0].content) && /<brief>/.test(calls[0].input.messages[1].content));
+  [s] = await adq({ idToken: await tok('u1') }); ck('AI ad: an ordinary customer → 403', s === 403, s);
+  _bump(); setAI('TITLE_AR: عرض <b>خاص</b> https://evil.example\nTEXT_AR: اكتب لنا على a@b.com بخصم 35% و 99 دج\nBUTTON_AR: **اضغط**\nTITLE_EN: Deal\nTEXT_EN: Offer www.evil.example now\nBUTTON_EN: Go\nCOLOR1: #ffffff\nCOLOR2: red\nPLACE: popup');
+  [s, j] = await adq({ idToken: await adm() });
+  ck('AI ad: HTML, links and e-mail addresses are removed, a too-light colour is darkened until white text is readable, an unknown colour is left empty', s === 200 && !/[<>]|http|www|@/.test(JSON.stringify(j.draft)) && j.draft.c2 === '' && /^#[0-9a-f]{6}$/.test(j.draft.c1) && j.draft.c1 !== '#ffffff' && hexLumT(j.draft.c1) <= 0.22 && j.warnings.includes('stripped'), JSON.stringify(j));
+  ck('AI ad: numbers the owner never wrote (35, 99) are reported back; «popup» is understood', j.warnings.some(w => /^numbers:/.test(w) && /35/.test(w) && /99/.test(w)) && j.draft.place === 'popup', JSON.stringify(j.warnings));
+  _bump(); setAI('لا شيء مفيد هنا'); [s, j] = await adq({ idToken: await adm() }); ck('AI ad: an unusable answer → 502 ai_bad_output', s === 502 && j.error === 'ai_bad_output', JSON.stringify([s, j]));
+  _bump(); setAI(GOODAD); calls = [];
+  [s, j] = await adq({ idToken: await adm(), current: { title: 'عنواني', text: 'نصي الحالي', titleEn: 'My title' } });
+  ck('AI ad: the current ad is sent to the model as <draft> so it can improve it', s === 200 && /<draft>/.test(calls[0].input.messages[1].content) && /TITLE_AR: عنواني/.test(calls[0].input.messages[1].content) && /TEXT_AR: نصي الحالي/.test(calls[0].input.messages[1].content) && /TITLE_EN: My title/.test(calls[0].input.messages[1].content), JSON.stringify(calls[0] && calls[0].input.messages[1].content));
+  _bump(); [s, j] = await adq({ idToken: await adm(), brief: 'ab' }); ck('AI ad: a too-short brief → 400', s === 400, s);
   _bump(); fs.docs.delete(dkey());
 
   /* system check */

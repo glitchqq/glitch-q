@@ -192,6 +192,7 @@
     $('adFormTitle').textContent = '';
     $('adFormTitle').appendChild(mk('i', 'fa-solid ' + (a ? 'fa-pen' : 'fa-plus'))); $('adFormTitle').appendChild(document.createTextNode(a ? ' تعديل الإعلان' : ' إعلان جديد'));
     a = a || { id: '', on: true, place: 'banner', title: '', titleEn: '', text: '', textEn: '', cta: '', ctaEn: '', img: '', c1: '#7a0f26', c2: '#14090d', start: '', end: '', order: AD.items.length + 1, link: { k: 'shop', v: '' } };
+    $('adAiBrief').value = ''; $('adAiMsg').textContent = ''; $('adAiMsg').className = 'ai-msg'; $('adAiUndo').style.display = 'none'; aiBefore = null;
     $('adFId').value = a.id || '';
     $('adFPlace').value = a.place === 'popup' ? 'popup' : 'banner';
     $('adFOrder').value = a.order || 1; $('adFOn').checked = a.on !== false;
@@ -262,6 +263,46 @@
     } catch (e) { st.textContent = 'تعذّر قراءة الصورة، جرّب صورة أخرى'; aToast('تعذّر قراءة الصورة، جرّب صورة أخرى', 'err'); inp.value = ''; }
     finally { imgBusy = false; }
   }
+
+  /* ───────── the smart assistant: proposes the texts, colours and place; the owner reads, edits and saves (nothing is saved here) ───────── */
+  var aiBefore = null;
+  var AI_IDS = ['adFTitle', 'adFTitleEn', 'adFText', 'adFTextEn', 'adFCta', 'adFCtaEn', 'adFC1', 'adFC2', 'adFPlace'];
+  function aiBusy(on) { ['adAiBtn', 'adAiBtn2'].forEach(function (i) { $(i).disabled = on; }); }
+  async function aiGo(improve) {
+    var brief = $('adAiBrief').value.trim();
+    if (brief.replace(/\s+/g, '').length < 5) { aiSay('adAiMsg', 'اكتب فكرة الإعلان بكلماتك (5 أحرف على الأقل).', 'bad'); return; }
+    var payload = { kind: 'ad', brief: brief };
+    if (improve) {
+      var cur = { title: $('adFTitle').value.trim(), titleEn: $('adFTitleEn').value.trim(), text: $('adFText').value.trim(), textEn: $('adFTextEn').value.trim(), cta: $('adFCta').value.trim(), ctaEn: $('adFCtaEn').value.trim() };
+      if (!cur.title && !cur.text && !cur.titleEn && !cur.textEn) { aiSay('adAiMsg', 'لا يوجد نص مكتوب لأحسّنه — اكتب شيئاً في الحقول أو اضغط «اكتب لي الإعلان».', 'bad'); return; }
+      payload.current = cur;
+    }
+    aiBusy(true); aiSay('adAiMsg', 'جاري الكتابة… (قد يستغرق حتى نصف دقيقة)');
+    var r = await adminWk('/admin/ai/draft', payload);
+    aiBusy(false);
+    if (!r.ok || !r.data || !r.data.draft) {
+      var e = r.data && r.data.error, t = AI_ERR[e] || (r.status ? 'تعذّر: خطأ ' + r.status : 'تعذّر الاتصال بالخادم');
+      if (e === 'ai_failed' && r.data.why) t += ' — السبب: ' + String(r.data.why).slice(0, 160);
+      if ((r.status === 400 && e === 'Bad kind') || r.status === 404) t = 'الـWorker المنشور قديم ولا يعرف كتابة الإعلانات: الصق أحدث worker.js (v23) في Cloudflare ثم Deploy.';
+      aiSay('adAiMsg', t, 'bad'); return;
+    }
+    var d = r.data.draft, w = Array.isArray(r.data.warnings) ? r.data.warnings : [], notes = [];
+    aiBefore = {}; AI_IDS.forEach(function (i) { aiBefore[i] = $(i).value; });
+    var put = function (id, v) { if (v) $(id).value = v; };
+    put('adFTitle', d.title); put('adFTitleEn', d.titleEn); put('adFText', d.text); put('adFTextEn', d.textEn); put('adFCta', d.cta); put('adFCtaEn', d.ctaEn); put('adFC1', d.c1); put('adFC2', d.c2);
+    if (d.place && d.place !== $('adFPlace').value) { $('adFPlace').value = d.place; notes.push('اخترتُ مكان الظهور: ' + (d.place === 'popup' ? 'نافذة منبثقة' : 'شريط') + ' — غيّره إن شئت.'); }
+    prev(); $('adAiUndo').style.display = '';
+    var num = w.find(function (x) { return /^numbers:/.test(x); });
+    if (num) notes.push('انتبه: ظهرت أرقام لم تذكرها أنت (' + num.slice(8).split(',').join('، ') + '). تأكد منها أو احذفها.');
+    if (w.indexOf('stripped') > -1) notes.push('حذفتُ روابط أو عناوين بريد أضافها الذكاء الاصطناعي؛ الرابط تختاره أنت أدناه.');
+    aiSay('adAiMsg', 'كتبتُ الإعلان في الحقول أدناه — راجعه وعدّله كما تشاء. لم يُحفظ شيء بعد. ' + notes.join(' '), notes.length ? 'warn' : 'ok');
+  }
+  function aiUndo() {
+    if (!aiBefore) return;
+    AI_IDS.forEach(function (i) { $(i).value = aiBefore[i]; });
+    aiBefore = null; $('adAiUndo').style.display = 'none'; prev(); aiSay('adAiMsg', 'عادت الحقول كما كانت قبل اقتراح المساعد.', 'ok');
+  }
+  window.adAiGo = aiGo; window.adAiUndo = aiUndo;
 
   window.adsLoad = load;
   window.adNew = function () { open(null); };
