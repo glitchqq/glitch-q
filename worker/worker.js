@@ -465,7 +465,14 @@ function valueText(p) {
   return `${p.val}${p.sym || ''}`;
 }
 
-// items: [{id, qty}] → {lines, subtotal, label} or {err}
+/* PRE-ORDER — a product the owner marked `preorder` with a `releaseDate` (YYYY-MM-DD, Algeria) is sold as a pre-order until that day arrives;
+   from the release day itself it is an ordinary product again, with no action from anyone (the date is compared with today's Algeria date on every call). */
+const RE_DAY = /^\d{4}-\d{2}-\d{2}$/;
+function preRelease(prod, today = dzDay()) {
+  return prod && prod.preorder === true && RE_DAY.test(String(prod.releaseDate || '')) && String(prod.releaseDate) > today ? String(prod.releaseDate) : '';
+}
+
+// items: [{id, qty}] → {lines, subtotal, label, preorder, releaseDate} or {err}
 function priceItems(items, cat) {
   if (!Array.isArray(items) || !items.length || items.length > 20) return { err: 'Invalid cart' };
   const merged = new Map();
@@ -477,20 +484,25 @@ function priceItems(items, cat) {
   }
   const enabledCats = new Set(cat.cats.filter(c => c && c.enabled).map(c => c.id));
   const lines = [];
-  let subtotal = 0;
+  let subtotal = 0, nPre = 0, releaseDate = '';
+  const today = dzDay();
   for (const [id, qty] of merged) {
     const prod = cat.products.find(p => p && p.id === id);
     if (!prod || !enabledCats.has(prod.cat)) return { err: 'Product unavailable' };
     if (prod.stock === false) return { err: 'Out of stock' };
     const unit = unitPrice(prod, cat.disc);
     if (!(unit > 0)) return { err: 'Product unavailable' };
-    lines.push({ id, name: cleanText(prod.name, 120), qty, unitDZD: unit, prod });
+    const rel = preRelease(prod, today);
+    if (rel) { nPre++; if (rel > releaseDate) releaseDate = rel; }       // an order with several release dates is delivered once the LAST one has come
+    lines.push({ id, name: cleanText(prod.name, 120), qty, unitDZD: unit, prod, rel });
     subtotal += unit * qty;
   }
+  // a pre-order is delivered on release day; an ordinary item in the same order would have to wait with it → they are ordered separately
+  if (nPre && nPre !== lines.length) return { err: 'Pre-order items cannot be ordered together with regular items', code: 'preorder_mix' };
   const label = (lines.length === 1 && lines[0].qty === 1)
     ? [lines[0].name, valueText(lines[0].prod), cleanText(lines[0].prod.sub || '', 80) && `(${cleanText(lines[0].prod.sub || '', 80)})`].filter(Boolean).join(' ')
     : lines.map(l => `${l.name} x${l.qty}`).join(' + ');
-  return { lines, subtotal, label: label.slice(0, 300) };
+  return { lines, subtotal, label: label.slice(0, 300), preorder: nPre > 0, releaseDate };
 }
 
 function couponMatches(c, code, td) {
@@ -596,7 +608,7 @@ async function handleOrderCreate(request, env, cors, ctx) {
 
   const cat = await loadCatalog(env);
   const priced = priceItems(data.items, cat);
-  if (priced.err) return json({ error: priced.err }, 400, cors);
+  if (priced.err) return json(priced.code ? { error: priced.err, code: priced.code } : { error: priced.err }, 400, cors);
 
   // fraud engine: receipt reuse, linked accounts, velocity, coupon-per-account → refuse, label or HOLD (see FRAUD ENGINE above)
   const code = cleanCode(data.coupon);
@@ -641,10 +653,11 @@ async function handleOrderCreate(request, env, cors, ctx) {
     subtotalDZD: priced.subtotal,
     discountDZD: discount,
     coupon: couponUsed,
-    items: priced.lines.map(l => ({ id: l.id, name: l.name, qty: l.qty, unitDZD: l.unitDZD })),
+    items: priced.lines.map(l => (l.rel ? { id: l.id, name: l.name, qty: l.qty, unitDZD: l.unitDZD, rel: l.rel } : { id: l.id, name: l.name, qty: l.qty, unitDZD: l.unitDZD })),
     date: dzDate(),
     awarded: false,
   };
+  if (priced.preorder) { doc.preorder = true; doc.releaseDate = priced.releaseDate; }   // the date was read from the catalogue just now, never from the browser
   if (claims && RE_EMAIL.test(String(claims.email || ''))) doc.accountEmail = String(claims.email).toLowerCase();
   if (pay === 'hand') doc.phone = phone;
   if (pay === 'baridimob') doc.senderName = senderName;
@@ -666,6 +679,7 @@ async function handleOrderCreate(request, env, cors, ctx) {
 
   const lines = [
     pay === 'hand' ? '📦 Hand Delivery!' : '📦 New Order!',
+    priced.preorder ? `⏳ PRE-ORDER — release ${priced.releaseDate}` : null,
     `🆔 ${oid}`,
     pay === 'baridimob' ? `👤 ${senderName}` : null,
     `🔑 ${uid}`,
@@ -688,12 +702,12 @@ async function handleOrderCreate(request, env, cors, ctx) {
     // (the hourly clean-up / retention tick is NOT started here: one order already spends ~35 of the 50 sub-requests the free plan allows, the tick belongs to visits and the cron)
     ctx.waitUntil(pushAdmin(env, {
       t: 'order', oid,
-      title: fr && fr.risk.level === 'high' ? `⛔ طلب محجوز للمراجعة · ${total.toLocaleString('en-US')} دج` : `🛒 طلب جديد · ${total.toLocaleString('en-US')} دج`,
-      body: `${priced.label.slice(0, 140)}\n${pay === 'baridimob' ? '💳 BaridiMob' : '🤝 تسليم باليد'}${couponUsed ? ' · 🎟️ ' + couponUsed : ''}${fr && fr.risk.level !== 'ok' ? '\n⚠️ درجة الخطورة ' + fr.risk.score : ''}`,
+      title: fr && fr.risk.level === 'high' ? `⛔ طلب محجوز للمراجعة · ${total.toLocaleString('en-US')} دج` : `${priced.preorder ? '⏳ طلب مسبق' : '🛒 طلب جديد'} · ${total.toLocaleString('en-US')} دج`,
+      body: `${priced.preorder ? `📅 يصدر ${priced.releaseDate}\n` : ''}${priced.label.slice(0, 140)}\n${pay === 'baridimob' ? '💳 BaridiMob' : '🤝 تسليم باليد'}${couponUsed ? ' · 🎟️ ' + couponUsed : ''}${fr && fr.risk.level !== 'ok' ? '\n⚠️ درجة الخطورة ' + fr.risk.score : ''}`,
       tag: 'gq-order-' + oid,
     }));
   }
-  return json({ ok: true, orderId: oid, total, product: priced.label }, 200, cors);
+  return json({ ok: true, orderId: oid, total, product: priced.label, ...(priced.preorder ? { preorder: true, releaseDate: priced.releaseDate } : {}) }, 200, cors);
 }
 
 async function releaseCoupon(env, code) {
@@ -884,7 +898,8 @@ async function handleOrderTrack(request, env, cors) {
   const d = await fsGet(env, `orders/${id}`);
   if (!d.exists) return json({ ok: false }, 200, cors);
   const o = d.data;
-  return json({ ok: true, status: cleanText(o.status, 20), product: cleanText(o.product, 300), date: cleanText(o.date, 40) }, 200, cors);
+  const pre = o.preorder === true && RE_DAY.test(String(o.releaseDate || ''));
+  return json({ ok: true, status: cleanText(o.status, 20), product: cleanText(o.product, 300), date: cleanText(o.date, 40), ...(pre ? { preorder: true, releaseDate: String(o.releaseDate) } : {}) }, 200, cors);
 }
 
 /* ═══════════════════════════════════════
@@ -1787,7 +1802,7 @@ async function handleCartPing(request, env, cors) {
   const g = await account(request, env, cors, { maxBody: 2048 }); if (g.err) return g.err;
   if (hit('cart:' + g.uid, 8, 3600000)) return json({ ok: true }, 200, cors);
   const priced = priceItems(g.body.items, await loadCatalog(env));
-  if (priced.err) return json({ ok: false }, 200, cors);
+  if (priced.err || priced.preorder) return json({ ok: false }, 200, cors);   // a pre-order is not "forgotten": its message ("your code arrives in minutes") would be wrong for it
   const res = await fsUpdate(env, `users/${g.uid}`, cur => {
     if (!cur.exists) return { abort: 'nouser' };
     return { fields: { cartAt: Date.now(), cartName: priced.label.slice(0, 120), cartTotal: priced.subtotal } };
@@ -1881,7 +1896,7 @@ async function retDeliver(env, origin, ret, uid, kind, c, extraFields = {}) {
 const RET_ORIGIN = 'https://glitchq-proxy.kadirom7k777.workers.dev';
 const tsMs = v => { const n = typeof v === 'number' ? v : Date.parse(String(v || '')); return Number.isFinite(n) ? n : 0; };
 async function retentionTick(env, { force = false, dry = false, origin = RET_ORIGIN, budget: allowed = 40 } = {}) {
-  const out = { owner: 0, abandoned: 0, winback: 0, expiry: 0, thanks: 0, swept: 0, mails: 0, dry, skipped: '' };
+  const out = { owner: 0, release: 0, abandoned: 0, winback: 0, expiry: 0, thanks: 0, swept: 0, mails: 0, dry, skipped: '' };
   const now = Date.now(), hour = algHour();
   let budget = Math.max(8, Math.min(40, allowed));                    // sub-requests we allow ourselves in one run (the free plan gives 50; the hourly clean-up that may precede it is deducted)
   const spend = n => { if (budget < n) return false; budget -= n; return true; };
@@ -1902,6 +1917,27 @@ async function retentionTick(env, { force = false, dry = false, origin = RET_ORI
         if (!w.ok) continue;
         await pushAdmin(env, { t: 'order', oid: r.id, title: `⏰ طلب ينتظرك منذ ${mins} دقيقة`, body: `${label}\n${total.toLocaleString('en-US')} دج`, tag: 'gq-remind-' + r.id });
         await tgSend(env, `⏰ تذكير: طلب ما زال ينتظر التنفيذ منذ ${mins} دقيقة\n🛒 ${label}\n💰 ${total.toLocaleString('en-US')} دج\n🆔 ${r.id}`).catch(() => {});
+      }
+    }
+
+    /* 1b) release day of a pre-order: the owner is told once (push + Telegram) that it can be delivered today, and the customer gets a note in his account.
+           It is a service message about an order he placed (never marketing), so it does not depend on the retention switch; quiet hours still apply */
+    if ((!quiet || force) && spend(2)) {
+      const today = dzDay();
+      const rows = await fsQuery(env, 'orders', { filters: [['preorder', 'EQUAL', true], ['releaseDate', 'EQUAL', today]], limit: 12 });
+      const due = rows.filter(r => r.data.relNotified !== true && (r.data.status === 'pending' || r.data.status === 'processing'));
+      out.release = due.length;
+      for (const r of due.slice(0, 3)) {
+        if (dry || !spend(10)) continue;
+        const w = await fsCommit(env, [fsWrite(env, `orders/${r.id}`, { fields: { relNotified: true }, precondition: { exists: true } })]);
+        if (!w.ok) continue;
+        const label = cleanText(r.data.product || '', 100), uid = r.data.userId;
+        await pushAdmin(env, { t: 'order', oid: r.id, title: '🎮 طلب مسبق صدر اليوم — جاهز للتسليم', body: `${label}\n${r.data.status === 'pending' ? '⚠️ لم يُؤكَّد دفعه بعد' : 'يمكنك تسليمه الآن'}`, tag: 'gq-release-' + r.id });
+        await tgSend(env, `🎮 صدر اليوم — طلب مسبق جاهز للتسليم\n🛒 ${label}\n📊 الحالة: ${r.data.status}\n🆔 ${r.id}`).catch(() => {});
+        if (uid && uid !== 'guest' && RE_UID.test(String(uid))) {
+          const note = { title: '🎮 صدر طلبك المسبق!', msg: `صدر اليوم «${label}». سنُسلّمك طلبك في أقرب وقت.`, date: dzDate(), read: false, kind: 'msg', ord: r.id };   // `ord` keeps two identical notes (two orders of the same game) from being merged into one by arrayUnion
+          await fsUpdate(env, `users/${uid}`, cur => (cur.exists ? { fields: {}, transforms: { arrayUnion: { notifications: [note] } } } : { abort: 'nouser' })).catch(() => {});
+        }
       }
     }
 

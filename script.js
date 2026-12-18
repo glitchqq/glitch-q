@@ -106,6 +106,10 @@ const T={
     shop_all:'الكل',shop_empty:'لا توجد منتجات في هذه الفئة',
     shop_search_empty:'لا نتائج لـ',
     prod_oos:'نفذ مؤقتاً',prod_order:'اطلب الآن',prod_cart:'أضف للسلة',
+    pre_tag:'طلب مسبق',pre_rel:'يصدر',pre_btn:'اطلب مسبقاً',
+    pre_note:'منتج لم يصدر بعد: يُسلَّم طلبك يوم صدوره. سعرك يُثبَّت عند الطلب، وتاريخ الصدور تحدده الشركة الناشرة وقد يتغيّر.',
+    pre_cart:'سلتك فيها طلب مسبق: يُسلَّم عند صدور المنتج.',
+    t_pre_mix:'لا يمكن جمع منتج «طلب مسبق» مع منتجات عادية في طلب واحد. أتمم أحدهما أولاً.',
     prod_val:'القيمة',month:'شهر',copy:'نسخة رقمية',
     cart_title:'السلة',cart_empty:'السلة فارغة',
     cart_total:'المجموع',cart_checkout:'متابعة الشراء',
@@ -247,6 +251,10 @@ const T={
     shop_all:'All',shop_empty:'No products in this category',
     shop_search_empty:'No results for',
     prod_oos:'Out of Stock',prod_order:'Order Now',prod_cart:'Add to Cart',
+    pre_tag:'Pre-order',pre_rel:'Releases',pre_btn:'Pre-order now',
+    pre_note:'Not released yet: your order is delivered on the release day. Your price is locked when you order, and the release date is set by the publisher and may change.',
+    pre_cart:'Your cart has a pre-order: it is delivered when the product is released.',
+    t_pre_mix:'A pre-order item cannot be ordered together with regular items. Finish one of them first.',
     prod_val:'Value',month:'Month',copy:'Digital Copy',
     cart_title:'Cart',cart_empty:'Cart is empty',
     cart_total:'Total',cart_checkout:'Proceed to Checkout',
@@ -986,6 +994,28 @@ function renderHomeCats(){
 }
 
 /* ══════════════════════════════════════════
+   PRE-ORDER — a product the owner marked `preorder` with a `releaseDate` is sold as a pre-order until that day (Algeria date);
+   from the release day it is an ordinary product again by itself. The Worker decides it again when the order is placed (the page only shows it).
+══════════════════════════════════════════ */
+const RE_DAY=/^\d{4}-\d{2}-\d{2}$/;
+function preRel(p){return p&&p.preorder===true&&RE_DAY.test(String(p.releaseDate||''))&&String(p.releaseDate)>algiersDay()?String(p.releaseDate):'';}
+function preDays(rel){const a=Date.parse(rel+'T00:00:00Z'),b=Date.parse(algiersDay()+'T00:00:00Z');return Number.isFinite(a)&&Number.isFinite(b)?Math.max(0,Math.round((a-b)/86400000)):0;}
+function preDate(rel){try{return new Date(rel+'T12:00:00Z').toLocaleDateString(S.lang==='en'?'en-GB':'ar-u-nu-latn',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});}catch(e){return rel;}}
+function preIn(rel){
+  const n=preDays(rel);
+  if(S.lang==='en')return n<=1?'tomorrow':`in ${n} days`;
+  return n<=1?'غداً':n===2?'بعد يومين':n<=10?`بعد ${n} أيام`:`بعد ${n} يوماً`;
+}
+/* the cart's lines read from the live catalogue (a line whose release day has passed is an ordinary line again) */
+function cartPreState(){const l=S.cart.map(c=>!!preRel(PRODS.find(p=>p.id===c.id)));return{any:l.some(Boolean),mixed:l.some(Boolean)&&!l.every(Boolean)};}
+/* one box for the checkout window: what a pre-order means for this order */
+function preNoteHTML(prods){
+  const rels=prods.map(p=>preRel(p)).filter(Boolean);if(!rels.length)return '';
+  const last=rels.sort().pop();
+  return `<div class="co-pre"><b><i class="fa-solid fa-hourglass-half"></i> ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(last))}</b><span>${t('pre_note')}</span></div>`;
+}
+
+/* ══════════════════════════════════════════
    PRODUCT CARD
 ══════════════════════════════════════════ */
 /* The face of a card: a gift-card layout (value, category, brand glyph, one glitch band) so products read
@@ -1003,7 +1033,7 @@ function prodFaceHTML(prod){
 function buildProdCard(prod){
   const price=calcPrice(prod);const orig=prod.priceDZD||(prod.val*(RATES[prod.cur||'EUR']||220));
   const card=document.createElement('div');card.className='pc'+(prod.stock===false?' pc-unavail':'');
-  const disc=DISC.active&&prod.stock!==false;
+  const disc=DISC.active&&prod.stock!==false,pre=prod.stock!==false?preRel(prod):'';
   card.innerHTML=`
     <div class="pc-in">
       <div class="pc-img gface ${prodTone(prod)}${prodHasImg(prod)?' has-img':''}">
@@ -1011,6 +1041,7 @@ function buildProdCard(prod){
         ${disc?`<div class="pc-badge pc-disc">-${DISC.value}%</div>`:''}
         ${prod.stock===false?`<div class="pc-oos-overlay">${t('prod_oos')}</div>`:''}
         ${prodFaceHTML(prod)}
+        ${pre?`<div class="pc-pre-tag"><i class="fa-solid fa-hourglass-half"></i> ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(pre))}</div>`:''}
       </div>
       <div class="pc-body">
         <div class="pc-type">${san(getCatName(prod.cat))}</div>
@@ -1053,6 +1084,7 @@ function openProdDetail(prod){
   const valText=getValText(prod);
   const desc=S.lang==='en'?(prod.descEn||prod.desc||''):(prod.desc||'');
   const mc=$('prodModalContent');if(!mc)return;
+  const pre=preRel(prod);
   mc.innerHTML=`
     <div class="pd-top">
       <div class="pc-img gface pd-face ${prodTone(prod)}${prodHasImg(prod)?' has-img':''}">${prodFaceHTML(prod)}</div>
@@ -1066,9 +1098,10 @@ function openProdDetail(prod){
         ${valText?`<div class="pd-val">${t('prod_val')}: <strong>${san(valText)}</strong></div>`:''}
       </div>
     </div>
+    ${pre?`<div class="pd-pre"><b><i class="fa-solid fa-hourglass-half"></i> ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(pre))} <em>(${san(preIn(pre))})</em></b><span>${t('pre_note')}</span></div>`:''}
     <div class="pd-acts">
       <button onclick="addToCart('${jsq(prod.id)}');closeM('prodModal')" class="btn-o"><i class="fa-solid fa-cart-shopping"></i> ${t('prod_cart')}</button>
-      <button onclick="closeM('prodModal');openCheckoutForProd('${jsq(prod.id)}')" class="btn-p"><i class="fa-solid fa-bolt"></i> ${t('prod_order')}</button>
+      <button onclick="closeM('prodModal');openCheckoutForProd('${jsq(prod.id)}')" class="btn-p"><i class="fa-solid fa-${pre?'hourglass-half':'bolt'}"></i> ${t(pre?'pre_btn':'prod_order')}</button>
     </div>
   `;
   openM('prodModal');
@@ -1079,7 +1112,7 @@ function openCheckoutForProd(prodId){
   S.selProd=prod;S.cpn=null;S._cpnDisc=0;const price=calcPrice(prod);S._total=price;
   const valText=getValText(prod);
   const ci=$('coProdInfo');
-  if(ci)ci.innerHTML=`<div class="co-pname">${san(prod.name)}${valText?' — '+san(valText):''}</div><div class="co-pprice">${san(prod.sub||'')} · ${price.toLocaleString('en-US')} دج</div>`;
+  if(ci)ci.innerHTML=`<div class="co-pname">${san(prod.name)}${valText?' — '+san(valText):''}</div><div class="co-pprice">${san(prod.sub||'')} · ${price.toLocaleString('en-US')} دج</div>${preNoteHTML([prod])}`;
   setText('coTotal',price.toLocaleString('en-US')+' دج');
   const cr=$('cpnRes');if(cr)cr.textContent='';const ci2=$('cpnInp');if(ci2)ci2.value='';if(S._offerCode&&ci2)ci2.value=S._offerCode;
   openM('checkoutModal');cartPing();
@@ -1126,6 +1159,7 @@ function addToCart(prodId){
   const prod=PRODS.find(p=>p.id===prodId);
   if(!prod){toast(t('t_error'),'terr');return;}
   if(prod.stock===false){toast(t('t_oos'),'twarn');return;}
+  {const st=cartPreState();if(S.cart.length&&st.any!==!!preRel(prod)){toast(t('t_pre_mix'),'twarn');return;}}   /* a pre-order is delivered on release day: it is ordered apart from regular items */
   const ex=S.cart.find(c=>c.id===prodId);
   if(ex)ex.qty=(ex.qty||1)+1;else S.cart.push({id:prodId,name:prod.name,sub:prod.sub,price:calcPrice(prod),qty:1,img:prod.img||null});
   if(S.cart.length>20)S.cart=S.cart.slice(0,20);
@@ -1153,18 +1187,22 @@ function renderCart(){
   S.cart.forEach((c,i)=>{
     tot+=c.price*(c.qty||1);const el=document.createElement('div');el.className='ci';
     const ico=c.img==='ps'?'<i class="fa-brands fa-playstation"></i>':c.img==='plus'?'<span class="gf-plus">+</span>':'🎮';
-    el.innerHTML=`<div class="ci-img">${ico}</div><div class="ci-info"><div class="ci-name">${san(c.name||'')}</div><div class="ci-price">${(c.price*(c.qty||1)).toLocaleString('en-US')} دج${c.qty>1?` (x${c.qty})`:''}</div></div><button class="ci-rm" onclick="removeFromCart(${i})">✕</button>`;
+    const cpre=preRel(PRODS.find(p=>p.id===c.id));
+    el.innerHTML=`<div class="ci-img">${ico}</div><div class="ci-info"><div class="ci-name">${san(c.name||'')}</div>${cpre?`<div class="ci-pre"><i class="fa-solid fa-hourglass-half"></i> ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(cpre))}</div>`:''}<div class="ci-price">${(c.price*(c.qty||1)).toLocaleString('en-US')} دج${c.qty>1?` (x${c.qty})`:''}</div></div><button class="ci-rm" onclick="removeFromCart(${i})">✕</button>`;
     items.appendChild(el);
   });
   setText('cartTotV',tot.toLocaleString('en-US')+' دج');
+  {const st=cartPreState();if(st.any){const n=document.createElement('div');n.className='co-pre';n.innerHTML=`<span>${t(st.mixed?'t_pre_mix':'pre_cart')}</span>`;items.appendChild(n);}}
 }
 window.removeFromCart=i=>{if(i<0||i>=S.cart.length)return;S.cart.splice(i,1);LS.setItem('gq_cart',JSON.stringify(S.cart));updateCartBadge();renderCart();};
 
 function goCheckout(){
-  if(!S.cart.length)return;closeM('cartModal');
+  if(!S.cart.length)return;
+  if(cartPreState().mixed){toast(t('t_pre_mix'),'twarn');return;}
+  closeM('cartModal');
   const tot=S.cart.reduce((s,c)=>s+(c.price*(c.qty||1)),0);S._total=tot;S.selProd=null;S.cpn=null;S._cpnDisc=0;
   const ci=$('coProdInfo');
-  if(ci)ci.innerHTML=`<div class="co-pname">${S.cart.map(c=>`${san(c.name||'')} x${c.qty||1}`).join(' + ')}</div><div class="co-pprice">${tot.toLocaleString('en-US')} دج</div>`;
+  if(ci)ci.innerHTML=`<div class="co-pname">${S.cart.map(c=>`${san(c.name||'')} x${c.qty||1}`).join(' + ')}</div><div class="co-pprice">${tot.toLocaleString('en-US')} دج</div>${preNoteHTML(S.cart.map(c=>PRODS.find(p=>p.id===c.id)).filter(Boolean))}`;
   setText('coTotal',tot.toLocaleString('en-US')+' دج');
   const cr=$('cpnRes');if(cr)cr.textContent='';const ci2=$('cpnInp');if(ci2)ci2.value='';if(S._offerCode&&ci2)ci2.value=S._offerCode;
   openM('checkoutModal');cartPing();
@@ -1266,7 +1304,8 @@ window.submitOrder=async()=>{
   setSubmitting(true);
   try{
     const r=await wkCall('/order/create',data,{form:true,files});
-    if(r.data&&r.data.ok){await onOrderSuccess(r.data.orderId,r.data.total,r.data.product);}
+    if(r.data&&r.data.ok){await onOrderSuccess(r.data.orderId,r.data.total,r.data.product,r.data.preorder===true&&RE_DAY.test(String(r.data.releaseDate||''))?String(r.data.releaseDate):'');}
+    else if(r.data&&r.data.code==='preorder_mix')toast(t('t_pre_mix'),'terr');
     else if(r.data&&FRAUD_MSG[r.data.code])toast(t(FRAUD_MSG[r.data.code]),'terr');   /* the engine's refusals say which rule (before the generic 429 branch) */
     else if(r.status===0)toast(t('t_conn_error'),'terr');
     else if(r.status===429)toast(t('t_too_many'),'twarn');
@@ -1286,7 +1325,7 @@ function setSubmitting(on){
 }
 
 /* order confirmation: a proper status screen instead of a banner */
-function showOrderDone(oid,total,prodName){
+function showOrderDone(oid,total,prodName,pre){
   const en=S.lang==='en';S._lastOrder=oid;
   setText('odTitle',en?'Order received!':'تم استلام طلبك!');
   setText('odSub',en?'Thank you for trusting Glitch Q. Your order is now being processed.':'شكراً لثقتك بـ Glitch Q. طلبك الآن قيد المعالجة.');
@@ -1299,6 +1338,13 @@ function showOrderDone(oid,total,prodName){
   const om=$('odMail');if(om){om.textContent=en?"Your code will be sent to your email. Didn't get it? Check your Spam folder.":'سيصلك الكود على إيميلك. لم يصلك؟ تفقّد مجلد الرسائل غير المرغوبة (Spam).';om.classList.toggle('hidden',!S._mailOrder);}
   setText('odCopy',en?'Copy':'نسخ');setText('odTrack',en?'Track your order':'تتبّع طلبك');
   setText('odRate',en?'Rate your experience':'قيّم تجربتك');setText('odClose',en?'Continue shopping':'متابعة التسوق');
+  if(pre){   /* a pre-order: the order is real now, the delivery waits for the release day */
+    const d=preDate(pre);
+    setText('odTitle',en?'Pre-order received!':'تم استلام طلبك المسبق!');
+    setText('odSub',en?`Your order is saved. We deliver it on the release day: ${d}.`:`حُفظ طلبك. نُسلّمك إياه يوم صدور المنتج: ${d}.`);
+    setText('od3t',en?'Delivery on release day':'التسليم يوم الصدور');
+    setText('od3s',S._handOrder?(en?`We will message you on ${d} to arrange the hand-over (Tlemcen)`:`نراسلك يوم ${d} لنتفق على مكان وموعد التسليم (تلمسان)`):(en?`Your code is sent on ${d} via your chosen method`:`يصلك الكود يوم ${d} عبر وسيلة الاستلام التي اخترتها`));
+  }
   openM('orderDoneModal');
 }
 window.copyOrderId=()=>{
@@ -1308,13 +1354,13 @@ window.copyOrderId=()=>{
 window.trackFromDone=()=>{closeM('orderDoneModal');const i=$('trkInput');if(i&&S._lastOrder)i.value=S._lastOrder;openM('trackModal');if(S._lastOrder)window.trackOrder?.();};
 window.rateFromDone=()=>{closeM('orderDoneModal');openM('ratingModal');};
 
-async function onOrderSuccess(oid,total,prodName){
+async function onOrderSuccess(oid,total,prodName,pre){
   fireConfetti();
   if(navigator.vibrate)navigator.vibrate([20,50,20,50,100]);
   copyText(oid);                                                                   /* best effort — never holds the order screen back */
   S.cart=[];LS.setItem('gq_cart',JSON.stringify(S.cart));updateCartBadge();
   closeM('checkoutModal');S.selProd=null;S._total=0;S.cpn=null;S._cpnDisc=0;clearUp();
-  showOrderDone(oid,total,prodName);
+  showOrderDone(oid,total,prodName,pre);
   loadHistory();
 }
 
@@ -1664,7 +1710,7 @@ function updProfUI(){
   const rb=$('profRegBadge');if(rb)rb.textContent=S.region?`${S.region.toUpperCase()} (${S.sym})`:t('choose_region');
   const hl=$('profHistList');
   if(hl){hl.innerHTML='';
-    if(S.orders&&S.orders.length){S.orders.slice(0,5).forEach(o=>{const d=document.createElement('div');d.className='hi';const st=o.status==='done'&&RE_OID.test(String(o._id))?`<button type="button" class="hi-inv" data-inv="${o._id}"><i class="fa-solid fa-file-invoice"></i> ${t('inv_btn')}</button>`:`<small class="hi-st">${t(ORDER_ST[o.status]||'order_pend')}</small>`;d.innerHTML=`<span>${san(o.product||'')} — ${san(o.date||'')}</span>${st}`;hl.appendChild(d);});}
+    if(S.orders&&S.orders.length){S.orders.slice(0,5).forEach(o=>{const d=document.createElement('div');d.className='hi';const st=o.status==='done'&&RE_OID.test(String(o._id))?`<button type="button" class="hi-inv" data-inv="${o._id}"><i class="fa-solid fa-file-invoice"></i> ${t('inv_btn')}</button>`:`<small class="hi-st">${t(ORDER_ST[o.status]||'order_pend')}</small>`;const pr=o.preorder===true&&(o.status==='pending'||o.status==='processing')&&RE_DAY.test(String(o.releaseDate||''))?`<small class="hi-pre">⏳ ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(String(o.releaseDate)))}</small>`:'';d.innerHTML=`<span>${san(o.product||'')} — ${san(o.date||'')}${pr}</span>${st}`;hl.appendChild(d);});}
     else(S.history||S.udata.history||[]).slice(0,5).forEach(h=>{const d=document.createElement('div');d.className='hi';d.innerHTML=`<span>${san(h)}</span><i class="fa-solid fa-clock" style="color:var(--violet);font-size:11px"></i>`;hl.appendChild(d);});}
 }
 
@@ -1806,7 +1852,7 @@ window.trackOrder=async()=>{
   const oid=inp.value.trim().slice(0,50);if(!oid){res.innerHTML=`<div class="stbox st-pend">${S.lang==='en'?'Enter order number':'أدخل رقم الطلب'}</div>`;return;}
   if(!RL.ok('track',5,60000))return;
   const r=await wkCall('/order/track',{orderId:oid},{auth:false});
-  if(r.data&&r.data.ok){const o=r.data;const m={pending:{t:t('order_pend'),c:'st-pend'},processing:{t:t('order_proc'),c:'st-proc'},done:{t:t('order_done'),c:'st-done'},rejected:{t:t('order_rej'),c:'st-rej'}};const st=m[o.status]||m.pending;res.innerHTML=`<div class="stbox ${st.c}"><strong>${st.t}</strong><br><small>${san(o.product||'')}</small><br><small>📅 ${san(o.date||'')}</small></div>`;}
+  if(r.data&&r.data.ok){const o=r.data;const m={pending:{t:t('order_pend'),c:'st-pend'},processing:{t:t('order_proc'),c:'st-proc'},done:{t:t('order_done'),c:'st-done'},rejected:{t:t('order_rej'),c:'st-rej'}};const st=m[o.status]||m.pending;res.innerHTML=`<div class="stbox ${st.c}"><strong>${st.t}</strong><br><small>${san(o.product||'')}</small><br><small>📅 ${san(o.date||'')}</small>${o.preorder===true&&RE_DAY.test(String(o.releaseDate||''))?`<br><small>⏳ ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(String(o.releaseDate)))}</small>`:''}</div>`;}
   else if(r.status===200)res.innerHTML=`<div class="stbox st-rej">${t('track_not_found')}</div>`;
   else res.innerHTML=`<div class="stbox st-pend">${t('track_error')}</div>`;
 };

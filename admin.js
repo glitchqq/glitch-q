@@ -239,7 +239,7 @@ function renderAttention(orders,users,reports){
 }
 
 /* ══ ORDERS ══ */
-/* the list = the latest orders by time + EVERY pending order + every hand-to-hand order, merged: a pending order can never hide behind the time sort,
+/* the list = the latest orders by time + EVERY pending order + every hand-to-hand order + every pre-order, merged: a pending order can never hide behind the time sort,
    a missing timestamp or the page size, and the pending badge always equals what the list shows */
 let _ordAt=0,_ordBusy=false;
 const ordKey=o=>(o.ts&&o.ts.toMillis?o.ts.toMillis():0)||Date.parse(String(o.date||'').replace(/\//g,'-'))||0;
@@ -251,8 +251,8 @@ async function loadOrders(silent){
   _ordBusy=true;
   try{
     const O=db.collection('orders');
-    const[a,b,c]=await Promise.all([O.orderBy('ts','desc').limit(ordersLoaded).get(),O.where('status','==','pending').limit(200).get().catch(()=>null),O.where('paymentMethod','==','hand').limit(100).get().catch(()=>null)]);
-    const m=new Map();[a,b,c].forEach(sn=>sn&&sn.docs.forEach(d=>m.set(d.id,{id:d.id,...d.data()})));
+    const[a,b,c,e]=await Promise.all([O.orderBy('ts','desc').limit(ordersLoaded).get(),O.where('status','==','pending').limit(200).get().catch(()=>null),O.where('paymentMethod','==','hand').limit(100).get().catch(()=>null),O.where('preorder','==',true).limit(100).get().catch(()=>null)]);   /* a pre-order may wait weeks for its release day: it must not sink below the page size meanwhile */
+    const m=new Map();[a,b,c,e].forEach(sn=>sn&&sn.docs.forEach(d=>m.set(d.id,{id:d.id,...d.data()})));
     allOrders=[...m.values()].sort((x,y)=>ordKey(y)-ordKey(x));
     _ordAt=Date.now();syncPendBadge(allOrders.filter(o=>o.status==='pending').length);renderOrders();
   }
@@ -271,10 +271,10 @@ function renderOrders(){
   const el=document.getElementById('ordersList');el.innerHTML='';
   const q=(document.getElementById('orderSearch')?.value||'').toLowerCase();
   /* counters on the filter chips + a one-line summary of what is loaded */
-  {const c={all:allOrders.length,pending:0,processing:0,done:0,rejected:0,hand:0};allOrders.forEach(o=>{if(c[o.status]!==undefined)c[o.status]++;else c.rejected++;if(o.paymentMethod==='hand')c.hand++;});
+  {const c={all:allOrders.length,pending:0,processing:0,done:0,rejected:0,hand:0,pre:0};allOrders.forEach(o=>{if(c[o.status]!==undefined)c[o.status]++;else c.rejected++;if(o.paymentMethod==='hand')c.hand++;if(o.preorder===true)c.pre++;});
    Object.keys(c).forEach(k=>{const e=document.getElementById('ofc-'+k);if(e)e.textContent=c[k];});
    const sum=document.getElementById('ordSum');if(sum){const rev=allOrders.filter(o=>o.status==='done').reduce((a,o)=>a+(o.totalDZD||0),0);sum.innerHTML=allOrders.length?`<span>المحمَّل: <b>${allOrders.length}</b> طلب</span><span>مكتمل: <b>${rev.toLocaleString('en-US')}</b> دج</span>`:'';}}
-  let filtered=allOrders.filter(o=>currentOrderFilter==='all'||(currentOrderFilter==='hand'?o.paymentMethod==='hand':o.status===currentOrderFilter));
+  let filtered=allOrders.filter(o=>currentOrderFilter==='all'||(currentOrderFilter==='hand'?o.paymentMethod==='hand':currentOrderFilter==='pre'?o.preorder===true:o.status===currentOrderFilter));
   if(q)filtered=filtered.filter(o=>(o.id||'').toLowerCase().includes(q)||(o.product||'').toLowerCase().includes(q)||(o.receiveContact||'').toLowerCase().includes(q)||String(o.phone||'').replace(/\D/g,'').includes(q.replace(/\D/g,'')||'\u0000'));
   if(!filtered.length){el.innerHTML=empty('لا توجد طلبات');return;}
   filtered.forEach(o=>{
@@ -282,11 +282,14 @@ function renderOrders(){
     const sc=o.status==='done'?'badge-done':o.status==='pending'?'badge-pend':o.status==='processing'?'badge-proc':'badge-rej';
     const stxt=STATUS_AR[o.status]||'مرفوض';
     const hand=o.paymentMethod==='hand';card.dataset.pay=hand?'hand':'bm';
+    const pre=orderPre(o);if(pre)card.dataset.pre=pre.waiting?'wait':'ready';
+    const preTag=pre?(pre.waiting?`<span class="badge badge-proc" title="يُسلَّم في يوم الصدور"><i class="fa-solid fa-hourglass-half"></i> طلب مسبق · يصدر ${esc(pre.rel)} (بعد ${esc(pre.days)} يوم)</span>`:(pre.open?`<span class="badge badge-done"><i class="fa-solid fa-gift"></i> صدر ${esc(pre.rel)} — جاهز للتسليم</span>`:`<span class="badge badge-info"><i class="fa-solid fa-hourglass-half"></i> طلب مسبق · ${esc(pre.rel)}</span>`)):'';
     card.innerHTML=`
       <div class="adm-card-top">
         <div class="adm-card-ico"><i class="fa-solid fa-${hand?'handshake':'box'}"></i></div>
         <div class="adm-card-info">
           <div class="adm-card-title">${san(o.product||'')}</div>
+          ${preTag?`<div class="adm-card-meta" style="margin:2px 0 4px">${preTag}</div>`:''}
           <div class="adm-card-sub"><i class="fa-solid fa-coins"></i>${esc((o.totalDZD||0).toLocaleString())} دج · ${esc(o.paymentMethod==='baridimob'?'BaridiMob':'يد بيد')}</div>
           <div class="adm-card-meta">
             <span><i class="fa-solid fa-hashtag"></i>${esc(o.id.slice(0,16))}…</span>
@@ -414,6 +417,7 @@ function codesNotice(codes,note,vals){
 }
 function codesTelegram(codes,vals){return codes.length===1?codes[0]:'\n'+codes.map((c,i)=>`   ${i+1}) ${c}${vals&&vals[i]?' ('+vals[i]+'€)':''}`).join('\n');}
 function openConfirmModal(orderId,product,contact){
+  if(!preEarlyOk(orderId))return;
   currentOrderForDelivery={orderId,product,contact};
   document.getElementById('cmOrderId').textContent=orderId;
   document.getElementById('cmProduct').textContent=product;
@@ -673,6 +677,27 @@ async function loadProds(){
   catch(e){el.innerHTML=errState('خطأ');}
 }
 function filterProds(f,btn){prodFilter=f;document.querySelectorAll('#prodCatFilter .filter-btn').forEach(b=>b.classList.remove('on'));btn?.classList.add('on');renderProds();}
+/* PRE-ORDER: today's date in Algeria (YYYY-MM-DD) — the same day the Worker uses; a product is a pre-order only while its release date is still ahead */
+function dzToday(){try{return new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Algiers',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}catch(e){return new Date().toISOString().slice(0,10);}}
+function isPreProd(p){return !!(p&&p.preorder===true&&/^\d{4}-\d{2}-\d{2}$/.test(String(p.releaseDate||''))&&String(p.releaseDate)>dzToday());}
+function relDaysLeft(d){const a=Date.parse(String(d)+'T00:00:00Z'),b=Date.parse(dzToday()+'T00:00:00Z');return Number.isFinite(a)&&Number.isFinite(b)?Math.round((a-b)/86400000):0;}
+/* a pre-order's state: still waiting for its release day, or released and ready to be delivered */
+function orderPre(o){
+  if(!o||o.preorder!==true||!/^\d{4}-\d{2}-\d{2}$/.test(String(o.releaseDate||'')))return null;
+  const n=relDaysLeft(o.releaseDate);return{rel:String(o.releaseDate),days:n,waiting:n>0,open:o.status==='pending'||o.status==='processing'};
+}
+/* delivering a pre-order before its release day is almost always a mistake: ask first (the owner may still choose to go on) */
+function preEarlyOk(id){
+  const o=(allOrders||[]).find(x=>x.id===id),p=orderPre(o);
+  if(!p||!p.waiting)return true;
+  return confirm(`⏳ هذا طلب مسبق يصدر بتاريخ ${p.rel} (بعد ${p.days} يوم).\n\nالمنتج لم يصدر بعد — هل تريد التسليم الآن رغم ذلك؟`);
+}
+function pfPre(){
+  const on=$pf('npPre').checked;$pf('pfPreBox').classList.toggle('hidden',!on);
+  const h=$pf('pfPreHint'),d=$pf('npRel').value;if(!on){h.textContent='';return;}
+  const n=d?relDaysLeft(d):0;
+  h.textContent=!d?'اختر يوم صدور المنتج. يبقى المنتج طلباً مسبقاً حتى هذا اليوم، ثم يصبح منتجاً عادياً تلقائياً.':n>0?`يصدر بعد ${n} يوم — يُسلَّم الطلب في يوم الصدور.`:'⚠️ هذا التاريخ اليوم أو مضى: سيُباع المنتج كمنتج عادي (ليس طلباً مسبقاً).';
+}
 function renderProds(){
   const el=document.getElementById('prodsList');el.innerHTML='';
   const filtered=prodFilter==='all'?allProds:allProds.filter(p=>p.cat===prodFilter);
@@ -682,7 +707,7 @@ function renderProds(){
     const valText=p.cur==='month'?`${p.val} شهر`:p.cur==='copy'?'نسخة':p.cur==='item'?(p.valText||'—'):`${p.val}${p.sym||''}`;
     const bgCls=p.img==='ps'?'prod-thumb-ps':p.img==='plus'?'prod-thumb-plus':'prod-thumb-game';
     const ico=p.img==='ps'?'<i class="fa-brands fa-playstation"></i>':p.img==='plus'?'<b style="font-size:1.35em;line-height:1">+</b>':'<i class="fa-solid fa-gamepad"></i>';
-    card.innerHTML=`<div class="adm-card-top"><div class="prod-thumb ${bgCls}">${p.imgUrl?`<img src="${esc(safeUrl(p.imgUrl))}" style="width:100%;height:100%;object-fit:cover;border-radius:8px">`:ico}</div><div class="adm-card-info"><div class="adm-card-title">${san(p.name||'')} — ${esc(valText)}</div><div class="adm-card-sub">${san(p.sub||'')} · ${esc((p.priceDZD||0).toLocaleString())} دج</div><div class="adm-card-meta"><span>${esc(p.cat)}</span>${p.badge?`<span class="badge badge-info">${san(p.badge)}</span>`:''}</div></div><div class="toggle-wrap"><label class="toggle"><input type="checkbox" ${esc(p.stock!==false?'checked':'')} onchange="toggleStock(${esc(realIdx)},this.checked)"><span class="toggle-sl"></span></label></div></div><div class="adm-card-actions"><button onclick="editProd(${esc(realIdx)})" class="btn btn-o btn-sm"><i class="fa-solid fa-pen"></i> تعديل</button><button onclick="deleteProd(${esc(realIdx)})" class="btn btn-r btn-sm"><i class="fa-solid fa-trash"></i> حذف</button></div>`;
+    card.innerHTML=`<div class="adm-card-top"><div class="prod-thumb ${bgCls}">${p.imgUrl?`<img src="${esc(safeUrl(p.imgUrl))}" style="width:100%;height:100%;object-fit:cover;border-radius:8px">`:ico}</div><div class="adm-card-info"><div class="adm-card-title">${san(p.name||'')} — ${esc(valText)}</div><div class="adm-card-sub">${san(p.sub||'')} · ${esc((p.priceDZD||0).toLocaleString())} دج</div><div class="adm-card-meta"><span>${esc(p.cat)}</span>${p.badge?`<span class="badge badge-info">${san(p.badge)}</span>`:''}${p.preorder===true?(isPreProd(p)?`<span class="badge badge-proc">⏳ طلب مسبق · ${esc(p.releaseDate)}</span>`:`<span class="badge badge-info">صدر ${esc(p.releaseDate||'')}</span>`):''}</div></div><div class="toggle-wrap"><label class="toggle"><input type="checkbox" ${esc(p.stock!==false?'checked':'')} onchange="toggleStock(${esc(realIdx)},this.checked)"><span class="toggle-sl"></span></label></div></div><div class="adm-card-actions"><button onclick="editProd(${esc(realIdx)})" class="btn btn-o btn-sm"><i class="fa-solid fa-pen"></i> تعديل</button><button onclick="deleteProd(${esc(realIdx)})" class="btn btn-r btn-sm"><i class="fa-solid fa-trash"></i> حذف</button></div>`;
     el.appendChild(card);
   });
 }
@@ -772,6 +797,7 @@ function editProd(idx){
   pfFillCats();$pf('npCat').value=p.cat||$pf('npCat').value;
   $pf('npName').value=p.name||'';$pf('npId').value=p.id||'';$pf('npId').readOnly=true;
   $pf('npDZD').value=p.priceDZD||'';$pf('npImgUrl').value=p.imgUrl||'';prodImgShow();$pf('npDesc').value=p.desc||'';$pf('npDescEn').value=p.descEn||'';$pf('npStock').checked=p.stock!==false;
+  $pf('npPre').checked=p.preorder===true;$pf('npRel').value=p.preorder===true?String(p.releaseDate||''):'';pfPre();
   const setRegion=t=>{t=String(t||'');if(!t){$pf('npRegion').value='';}else if(PF_REGIONS.includes(t)){$pf('npRegion').value=t;}else{$pf('npRegion').value='__other';$pf('npRegionOther').value=t;}$pf('npRegionOther').classList.toggle('hidden',$pf('npRegion').value!=='__other');};
   if(k==='card'){setRegion(p.sub);$pf('npCur').value=PF_SYM[p.cur]?p.cur:'EUR';$pf('npSym').value=PF_SYM[$pf('npCur').value];$pf('npVal').value=p.val||'';}
   else if(k==='sub'){setRegion(p.sub);if(PF_TIERS.includes(p.badge))$pf('npTier').value=p.badge;if(PF_DURS.some(d=>d[0]===p.val))$pf('npDur').value=String(p.val);}
@@ -804,11 +830,17 @@ async function addProd(){
     if(priceDZD<=0){aToast('أدخل سعر اللعبة بالدينار','err');return;}
     rec={sub:[$pf('npPlat').value,region].filter(Boolean).join(' • '),val:1,cur:'copy',sym:'',img:'',badge:pf.keepBadge};
   }
+  const preOn=$pf('npPre').checked,rel=$pf('npRel').value.trim();
+  if(preOn){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(rel)||!Number.isFinite(Date.parse(rel+'T00:00:00Z'))){aToast('اختر تاريخ صدور صحيحاً للطلب المسبق','err');return;}
+    if(rel<=dzToday()&&!confirm('تاريخ الصدور اليوم أو مضى — سيُباع المنتج كمنتج عادي. متابعة الحفظ؟'))return;
+  }
   let cat=$pf('npCat').value;
   try{
     if(cat==='__new'){cat=await pfCreateCat();if(!cat)return;}
   }catch(e){aToast('تعذّر إنشاء القسم: '+errCode(e),'err');return;}
   const prod={id,cat,name,...rec,priceDZD,imgUrl:imgUrl||null,desc:$pf('npDesc').value.trim(),descEn:$pf('npDescEn').value.trim(),stock:$pf('npStock').checked,kind:k};
+  if(preOn){prod.preorder=true;prod.releaseDate=rel;}
   try{
     const d=await db.collection('settings').doc('products').get();let prods=d.exists?d.data().products||[]:[];
     const idx=prods.findIndex(p=>p.id===id);
@@ -824,7 +856,7 @@ function clearProdForm(){
   pf={kind:null,editing:null,idTouched:false,nameTouched:false,keepBadge:''};
   ['npId','npName','npVal','npDZD','npImgUrl','npDesc','npDescEn','npRegionOther','npOtherVal','npOtherSub','npOtherBadge','npNewCatName','npNewCatNameEn','npNewCatIcon'].forEach(i=>{const e=$pf(i);if(e)e.value='';});
   const _pif=$pf('npImgFile');if(_pif)_pif.value='';prodImgShow();
-  $pf('npId').readOnly=false;$pf('npStock').checked=true;$pf('npRegion').value='';$pf('npRegionOther').classList.add('hidden');
+  $pf('npId').readOnly=false;$pf('npStock').checked=true;$pf('npPre').checked=false;$pf('npRel').value='';pfPre();$pf('npRegion').value='';$pf('npRegionOther').classList.add('hidden');
   document.querySelectorAll('#pfKinds .pf-kind').forEach(b=>b.classList.remove('on'));$pf('pfBody').classList.add('hidden');
   $pf('pfTitle').textContent='إضافة منتج جديد';$pf('pfSaveBtn').innerHTML='<i class="fa-solid fa-floppy-disk"></i> حفظ المنتج';
 }

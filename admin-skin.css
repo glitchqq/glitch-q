@@ -160,6 +160,7 @@ body{background:radial-gradient(1100px 560px at 100% -12%,rgba(212,6,42,.2),tran
 #ordersList .adm-card[data-st="processing"]{border-inline-start-color:var(--blue)}
 #ordersList .adm-card[data-st="done"]{border-inline-start-color:var(--green)}
 #ordersList .adm-card[data-st="rejected"]{border-inline-start-color:var(--red)}
+#ordersList .adm-card[data-pre="ready"]{box-shadow:0 0 0 1px rgba(40,200,138,.45),0 0 18px rgba(40,200,138,.12)}
 #ordersList .adm-card-top{margin-bottom:12px}
 @media(min-width:1180px){
   #ordersList .adm-card{display:flex;align-items:center;gap:18px}

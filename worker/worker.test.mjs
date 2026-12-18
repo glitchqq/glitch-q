@@ -2350,5 +2350,87 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   console.log('      (worst-case visit used ' + vused + ' sub-requests)');
 }
 
+/* ───────── round 20: pre-orders (a product with a release date is sold as a pre-order until that day) ───────── */
+{
+  const day = off => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Algiers', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + off * 86400000));
+  const admT = () => mk({ sub: 'adm', email: 'kadirom7k777@gmail.com', email_verified: true, firebase: { sign_in_provider: 'google.com' } });
+  seed();
+  const prods = get('settings/products').products;
+  put('settings/products', { products: [...prods,
+    { id: 'pre1', cat: 'psn', name: 'Future Game', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 9000, preorder: true, releaseDate: day(10) },
+    { id: 'pre2', cat: 'psn', name: 'Later Game', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, preorder: true, releaseDate: day(30) },
+    { id: 'pre3', cat: 'psn', name: 'Out Game', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, preorder: true, releaseDate: day(0) },
+    { id: 'pre4', cat: 'psn', name: 'Old Game', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, preorder: true, releaseDate: day(-3) },
+    { id: 'pre5', cat: 'psn', name: 'No Date', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, preorder: true },
+    { id: 'pre6', cat: 'psn', name: 'Str Flag', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, preorder: 'true', releaseDate: day(10) },
+    { id: 'pre7', cat: 'psn', name: 'Bad Date', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, preorder: true, releaseDate: '2026-13-45x' },
+    { id: 'pre8', cat: 'psn', name: 'Soldout Pre', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, preorder: true, releaseDate: day(5), stock: false },
+  ] });
+  const hb = { pay: 'hand', recv: 'phone', phone: '0555123456' };
+  const tkn = async () => { const id = 'pre' + Math.random().toString(36).slice(2, 8); put('users/' + id, { points: 5, notifications: [] }); return [id, await mk({ sub: id })]; };
+  let [uA, tA] = await tkn(); fs.tg = [];
+  [s, j] = await order({ ...hb, items: [{ id: 'pre1', qty: 1 }] }, { token: tA });
+  o = get('orders/' + j.orderId);
+  ck('pre-order: a product before its release day → order marked preorder with the release date (read from the catalogue)', s === 200 && o.preorder === true && o.releaseDate === day(10) && j.preorder === true && j.releaseDate === day(10), JSON.stringify([s, j, o]));
+  ck('pre-order: the line carries its own release date, the price is the catalogue price (9000)', o.items[0].rel === day(10) && o.totalDZD === 9000, JSON.stringify(o.items));
+  ck('pre-order: Telegram says PRE-ORDER with the release date', fs.tg.length === 1 && /PRE-ORDER/.test(fs.tg[0].text) && fs.tg[0].text.includes(day(10)), JSON.stringify(fs.tg));
+  const preOid = j.orderId;
+
+  // the browser cannot make an order a pre-order (or change its date)
+  [s, j] = await order({ ...hb, items: [{ id: 'p1', qty: 1 }], preorder: true, releaseDate: '2099-01-01' }, { token: (await tkn())[1] });
+  o = get('orders/' + j.orderId);
+  ck('pre-order: preorder / releaseDate sent by the browser are ignored (an ordinary product stays ordinary)', s === 200 && !('preorder' in o) && !('releaseDate' in o) && !('preorder' in j), JSON.stringify(o));
+
+  // days that have come: the product is an ordinary product again, with no action from anyone
+  for (const [id, why] of [['pre3', 'release day itself'], ['pre4', 'date already passed'], ['pre5', 'no date'], ['pre6', 'flag is the string "true"'], ['pre7', 'malformed date']]) {
+    [s, j] = await order({ ...hb, items: [{ id, qty: 1 }] }, { token: (await tkn())[1] });
+    o = get('orders/' + j.orderId);
+    ck(`pre-order: ${why} → ordinary order (no preorder fields)`, s === 200 && !('preorder' in o) && !('releaseDate' in o), JSON.stringify([s, j]));
+  }
+  [s, j] = await order({ ...hb, items: [{ id: 'pre8', qty: 1 }] }, { token: (await tkn())[1] }); ck('pre-order: a sold-out pre-order is refused like any sold-out product', s === 400 && /stock/i.test(j.error), JSON.stringify([s, j]));
+
+  // no mixing with ordinary items; two pre-orders → delivered after the LAST date
+  const n0 = [...fs.docs.keys()].filter(k => k.startsWith('orders/')).length;
+  [s, j] = await order({ ...hb, items: [{ id: 'pre1', qty: 1 }, { id: 'p1', qty: 1 }] }, { token: (await tkn())[1] });
+  ck('pre-order: together with an ordinary item → 400 preorder_mix and nothing is created', s === 400 && j.code === 'preorder_mix' && [...fs.docs.keys()].filter(k => k.startsWith('orders/')).length === n0, JSON.stringify([s, j]));
+  [s, j] = await order({ ...hb, items: [{ id: 'pre1', qty: 1 }, { id: 'pre2', qty: 2 }] }, { token: (await tkn())[1] });
+  o = get('orders/' + j.orderId);
+  ck('pre-order: two pre-orders in one order → allowed, the order waits for the later date; total = 9000 + 2×7000', s === 200 && o.releaseDate === day(30) && o.totalDZD === 23000 && o.items.every(l => l.rel), JSON.stringify([s, j, o]));
+  [s, j] = await order({ ...hb, items: [{ id: 'p1', qty: 1 }, { id: 'pre3', qty: 1 }] }, { token: (await tkn())[1] });
+  ck('pre-order: a product whose day came mixes freely with ordinary items', s === 200 && !('preorder' in get('orders/' + j.orderId)), JSON.stringify([s, j]));
+  // BaridiMob works the same (receipt, then delivery on release)
+  [s, j] = await order({ items: [{ id: 'pre1', qty: 1 }], pay: 'baridimob', recv: 'email', email: 'x@y.com', name: 'Ali X' }, { token: (await tkn())[1], photo: png() });
+  ck('pre-order: BaridiMob pre-order is created with its receipt like any BaridiMob order', s === 200 && get('orders/' + j.orderId).preorder === true && get('orders/' + j.orderId).paymentMethod === 'baridimob', JSON.stringify([s, j]));
+
+  // tracking
+  [s, j] = await call('/order/track', { orderId: preOid });
+  ck('track: a pre-order answers with preorder + releaseDate (still never contact details)', j.ok === true && j.preorder === true && j.releaseDate === day(10) && !('receiveContact' in j) && !('phone' in j), JSON.stringify(j));
+  { const ord = Object.keys(Object.fromEntries([...fs.docs.entries()].filter(([k, d]) => k.startsWith('orders/') && !D(d.fields.preorder)))).find(Boolean).split('/')[1];
+    [s, j] = await call('/order/track', { orderId: ord }); ck('track: an ordinary order has no preorder fields', j.ok === true && !('preorder' in j) && !('releaseDate' in j), JSON.stringify(j)); }
+
+  // the "forgotten cart" nudge never talks about a pre-order (its text would be wrong for it)
+  { const [kid, KT2] = await tkn(); put('users/' + kid, { points: 5, notifications: [], cartAt: 0 });
+    [s, j] = await call('/account/cart-ping', { idToken: KT2, items: [{ id: 'pre1', qty: 1 }] });
+    ck('cart-ping: a pre-order cart records nothing', j.ok === false && get('users/' + kid).cartAt === 0, JSON.stringify(j)); }
+
+  // release day → the owner is told once, the customer gets a note, nothing for a later date / a finished order
+  put('settings/retention', { on: false, quietFrom: 0, quietTo: 0, ownerRemind: false });
+  const ordr = (id, over) => put('orders/' + id, { userId: 'u1', status: 'processing', product: 'Future Game', totalDZD: 9000, preorder: true, releaseDate: day(0), ts: new Date().toISOString(), ...over });
+  ordr('rel1', {}); ordr('rel2', { status: 'pending' }); ordr('rel3', { releaseDate: day(1) }); ordr('rel4', { status: 'done' }); ordr('rel5', { status: 'rejected' }); ordr('rel6', { preorder: false });
+  put('users/u1', { ...get('users/u1'), notifications: [] }); fs.tg = [];
+  let rr = await call('/admin/retention', { idToken: await admT(), action: 'run', dry: true });
+  ck('release day: a dry run counts them but sends and writes nothing', rr[1].result.release === 2 && fs.tg.length === 0 && !get('orders/rel1').relNotified, JSON.stringify(rr[1]));
+  rr = await call('/admin/retention', { idToken: await admT(), action: 'run', dry: false });
+  ck('release day: the owner gets a Telegram message for each open pre-order that came out today (processing and pending)', rr[1].result.release === 2 && fs.tg.filter(x => /صدر اليوم/.test(x.text)).length === 2 && fs.tg.some(x => x.text.includes('rel1')) && fs.tg.some(x => x.text.includes('rel2')), JSON.stringify([rr[1], fs.tg.map(x => x.text.slice(0, 40))]));
+  ck('release day: marked as told; later date, finished, rejected and not-pre-order orders are untouched', get('orders/rel1').relNotified === true && get('orders/rel2').relNotified === true && !get('orders/rel3').relNotified && !get('orders/rel4').relNotified && !get('orders/rel5').relNotified && !get('orders/rel6').relNotified, '');
+  ck('release day: the customer finds a note in his account', (get('users/u1').notifications || []).filter(n => /صدر طلبك المسبق/.test(n.title)).length === 2, JSON.stringify(get('users/u1').notifications));
+  fs.tg = []; await call('/admin/retention', { idToken: await admT(), action: 'run', dry: false });
+  ck('release day: told only once per order (a second run sends nothing)', fs.tg.filter(x => /صدر اليوم/.test(x.text)).length === 0, fs.tg.length);
+  ck('release day: it is a service message — it did not need customer messages to be switched on, and mailed nobody', fs.brevo.length === 0, fs.brevo.length);
+  // the next day the pre-order of "tomorrow" comes out
+  _skew += 86400000; fs.tg = []; await call('/admin/retention', { idToken: await admT(), action: 'run', dry: false });
+  ck('release day: the next day, the order whose date it is now is announced', get('orders/rel3').relNotified === true && fs.tg.some(x => x.text.includes('rel3')), JSON.stringify(fs.tg.map(x => x.text.slice(0, 50))));
+}
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
