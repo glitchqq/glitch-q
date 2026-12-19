@@ -101,6 +101,7 @@ async function hdCopy(){hdRefresh();const ok=await hdSave('copy');if(ok){try{awa
 /* ── delivered ── */
 async function hdDeliver(id){
   const o=allOrders.find(x=>x.id===id);if(!o)return;
+  if(typeof preEarlyOk==='function'&&!preEarlyOk(id))return;
   if(!confirm(`هل سلّمتَ الطلب للزبون واستلمتَ ${(Number(o.totalDZD)||0).toLocaleString('en-US')} دج نقداً؟\n\nسيصير الطلب «مكتملاً»، وتُمنح نقاطه وتُنشأ فاتورته في حساب الزبون. لا يُرسَل أي كود.`))return;
   try{
     const gate=await frGate(id,true);if(!gate.ok)return;

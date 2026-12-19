@@ -1415,3 +1415,14 @@ button.ad-slide,button.ad-pop-card{cursor:pointer}
   .ad-slide .ad-img{width:100%;aspect-ratio:16/8}
 }
 @media(prefers-reduced-motion:reduce){.ads-track{transition:none}}
+
+/* ── PRE-ORDER: a product that is not released yet (card tag, detail box, cart and checkout notes) ── */
+.pc-pre-tag{position:absolute;left:0;right:0;bottom:0;z-index:2;background:rgba(244,182,62,.94);color:#1b1304;font-size:10.5px;font-weight:800;padding:5px 8px;text-align:center;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-pre-tag i{margin-inline-end:3px}
+.pd-pre,.co-pre{margin:12px 0 0;padding:11px 13px;border-radius:10px;background:rgba(244,182,62,.08);border:1px solid rgba(244,182,62,.35);color:var(--text);font-size:12px;line-height:1.7;display:flex;flex-direction:column;gap:3px;text-align:start}
+.pd-pre{margin:0 0 14px}
+.pd-pre b,.co-pre b{color:var(--gold);font-size:13px}
+.pd-pre em{font-style:normal;font-weight:600;color:var(--mid)}
+.pd-pre span,.co-pre span{color:var(--mid)}
+.ci-pre{font-size:11px;font-weight:700;color:var(--gold);margin-top:2px}
+.hi .hi-pre{display:block;color:var(--gold);font-size:10.5px;margin-top:3px}

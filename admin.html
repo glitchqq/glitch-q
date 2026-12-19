@@ -636,6 +636,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
             <button class="filter-btn" onclick="filterOrders('done',this)">مكتملة <small id="ofc-done">0</small></button>
             <button class="filter-btn" onclick="filterOrders('rejected',this)">مرفوضة <small id="ofc-rejected">0</small></button>
             <button class="filter-btn" onclick="filterOrders('hand',this)"><i class="fa-solid fa-handshake"></i> يداً بيد <small id="ofc-hand">0</small></button>
+            <button class="filter-btn" onclick="filterOrders('pre',this)"><i class="fa-solid fa-hourglass-half"></i> طلبات مسبقة <small id="ofc-pre">0</small></button>
           </div>
           <div class="ord-sum" id="ordSum"></div>
           <div class="search-wrap">
@@ -750,6 +751,15 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
             <div class="toggle-wrap" style="margin:10px 0">
               <label class="toggle"><input type="checkbox" id="npStock" checked><span class="toggle-sl"></span></label>
               <span class="toggle-lbl">متوفر في المخزون</span>
+            </div>
+            <div class="toggle-wrap" style="margin:10px 0">
+              <label class="toggle"><input type="checkbox" id="npPre" onchange="pfPre()"><span class="toggle-sl"></span></label>
+              <span class="toggle-lbl">⏳ طلب مسبق (لم يصدر بعد)</span>
+            </div>
+            <div id="pfPreBox" class="hidden" style="margin:0 0 10px">
+              <label class="form-label" for="npRel">تاريخ الصدور</label>
+              <input type="date" id="npRel" class="adm-inp" dir="ltr" style="max-width:220px" oninput="pfPre()">
+              <div class="pf-hint" id="pfPreHint"></div>
             </div>
             <details class="pf-adv"><summary>معرّف المنتج (يُنشأ تلقائياً)</summary>
               <input type="text" id="npId" class="adm-inp" placeholder="ps10-france" dir="ltr" oninput="pf.idTouched=true">
