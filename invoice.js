@@ -14,6 +14,17 @@ const GQInv = (() => {
   const dzd = n => Number(n).toLocaleString('en-US') + ' DZD';
   const maskMail = e => { const s = String(e || ''), at = s.lastIndexOf('@'); return at < 1 ? '' : s.slice(0, Math.min(2, at)) + '***' + s.slice(at); };
   const maskTel = p => { const d = String(p || '').replace(/\D/g, ''); return d.length < 4 ? '' : '*'.repeat(Math.max(3, d.length - 3)) + d.slice(-3); };
+  /* the stored date is "29‏/11‏/2026" as `ar-DZ` writes it (invisible right-to-left marks included: 12 characters, which a 10-character cut turned into "2920/11/");
+     the invoice always prints DD/MM/YYYY, whatever form and digits the stored value has */
+  const invDate = v => {
+    const s = String(v == null ? '' : v).replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g, c => '۰۱۲۳۴۵۶۷۸۹'.indexOf(c));
+    const m = s.match(/(\d{1,4})\D+(\d{1,2})\D+(\d{1,4})/);
+    if (m) {
+      const a = m[1], b = m[2], c = m[3], y = a.length === 4 ? a : (c.length === 4 ? c : ''), d = a.length === 4 ? c : a;
+      if (y && +b >= 1 && +b <= 12 && +d >= 1 && +d <= 31 && d.length <= 2) return d.padStart(2, '0') + '/' + b.padStart(2, '0') + '/' + y;
+    }
+    return str(s.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ''), 10);
+  };
   const rude = s => { try { return typeof NF !== 'undefined' && NF.bad(s); } catch (e) { return false; } };
 
   /* the invoice's data, from an order document (+ the catalogue for the region and the customer's own name/e-mail) */
@@ -31,7 +42,7 @@ const GQInv = (() => {
     if (!customer || rude(customer)) customer = 'Customer';
     const contact = str(o.receiveContact, 254);
     return {
-      id: str(id, 40), date: str(o.date, 10), customer, email: str(ctx.email || o.accountEmail, 254), lines,
+      id: str(id, 40), date: invDate(o.date), customer, email: str(ctx.email || o.accountEmail, 254), lines,
       discount: Math.max(0, Math.floor(Number(o.discountDZD) || 0)), coupon: str(o.coupon, 40), total,
       pay: PAY[o.paymentMethod] || '—', status: o.status === 'done' ? 'PAID' : '—',
       delivery: o.receiveMethod === 'email' ? 'Email · ' + maskMail(contact) : (o.paymentMethod === 'hand' ? 'Hand delivery · Tlemcen' : 'Phone · ' + maskTel(contact)),

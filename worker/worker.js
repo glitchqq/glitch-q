@@ -1100,7 +1100,7 @@ function buildInvoiceData(oid, o, u, cat, accountEmail) {
   const contact = cleanText(o.receiveContact, 254);
   const email = o.receiveMethod === 'email';
   return {
-    id: oid, date: cleanText(o.date, 10), customer, email: accountEmail || cleanText(o.accountEmail, 254) || cleanText(u.email, 254),
+    id: oid, date: invDate(o.date), customer, email: accountEmail || cleanText(o.accountEmail, 254) || cleanText(u.email, 254),
     lines, subtotal: Math.max(0, Math.floor(Number(o.subtotalDZD) || 0)), discount: Math.max(0, Math.floor(Number(o.discountDZD) || 0)), coupon: cleanText(o.coupon, 40),
     total: Math.max(0, Math.floor(Number(o.totalDZD) || 0)),
     pay: PAY_LABEL[o.paymentMethod] || '—', status: o.status === 'done' ? 'PAID' : '—',
@@ -1181,6 +1181,18 @@ function buildInvoiceEmail(inv, links, auto) {
     mGap(18), links ? mInvoiceButtons(links) : mButton(escHtml(SITE_URL), 'فتح المتجر', t), mGap(18),
   ].join('\n');
   return mailShell({ tone: 'crimson', label: 'فاتورة', title: `فاتورة طلبك — Glitch Q`, preheader: `الإجمالي ${dzd(inv.total)} — الطلب ${inv.id}`, body, note: auto ? 'أُرسلت هذه الفاتورة تلقائياً بعد تسليم طلبك في Glitch Q. للدعم: glitchq1q@gmail.com' : 'أُرسلت هذه الفاتورة بناءً على طلب صاحب الحساب في Glitch Q. للدعم: glitchq1q@gmail.com' });
+}
+/* An order's date is stored the way `ar-DZ` writes it: "29‏/11‏/2026" — with invisible right-to-left marks between the parts (12 characters, so a 10-character cut
+   mangled it into "2920/11/"). The invoice always prints it as DD/MM/YYYY, whatever form (and digits) the stored value has; nothing parseable → the text cleaned of marks. */
+function invDate(v) {
+  const s = String(v == null ? '' : v).replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g, c => '۰۱۲۳۴۵۶۷۸۹'.indexOf(c));
+  const m = s.match(/(\d{1,4})\D+(\d{1,2})\D+(\d{1,4})/);
+  if (m) {
+    const [a, b, c] = [m[1], m[2], m[3]];
+    const y = a.length === 4 ? a : (c.length === 4 ? c : ''), d = a.length === 4 ? c : a;
+    if (y && +b >= 1 && +b <= 12 && +d >= 1 && +d <= 31 && d.length <= 2) return `${d.padStart(2, '0')}/${b.padStart(2, '0')}/${y}`;
+  }
+  return cleanText(s.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ''), 10);
 }
 function buildInvoiceText(inv, links) {
   return [`فاتورة طلبك — Glitch Q`, `رقم الطلب: ${inv.id}`, `التاريخ: ${inv.date}`, `الزبون: ${inv.customer}`, '',

@@ -1607,6 +1607,15 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   ck('invoice e-mail: subject, order id, customer name, both lines, discount and total are there', /فاتورة/.test(mail.subject) && mail.htmlContent.includes('OrdDoneAAAAAAAAAAAA') && mail.htmlContent.includes('Ali Ben') && mail.htmlContent.includes('Europe') && mail.htmlContent.includes('USA') && mail.htmlContent.includes('TEN') && mail.htmlContent.includes('9,720'), '');
   ck('invoice e-mail: the DELIVERED CODES are never printed (HTML or text)', !mail.htmlContent.includes('SECRET-CODE') && !mail.textContent.includes('SECRET-CODE'), '');
   ck('invoice e-mail: the delivery address is masked, not printed in full', mail.htmlContent.includes('de***@gmail.com') && !mail.htmlContent.includes('delivery@gmail.com'), '');
+  // the date: the order stores it as `ar-DZ` writes it ("29‏/11‏/2026", with invisible right-to-left marks) — the invoice always prints DD/MM/YYYY
+  { const cases = [['29\u200f/11\u200f/2026', '29/11/2026', 'ar-DZ with right-to-left marks (what the Worker stores)'], ['2026-11-20', '20/11/2026', 'ISO'], ['2026/11/05', '05/11/2026', 'YYYY/MM/DD'], ['٢٩/١١/٢٠٢٦', '29/11/2026', 'Arabic-Indic digits']];   // (invoice.js has the same helper; its own cases, incl. single-digit day/month, are in invoice-date.test.mjs)
+    let k = 0;
+    for (const [stored, want, why] of cases) {
+      k++; const id = 'OrdDate' + k + 'AAAAAAAAAAA'.slice(0, 12 - String(k).length); put('orders/' + id, { ...base, date: stored });
+      fs.brevo.length = 0; [s, j] = await iv({ orderId: id, email: `date${k}@gmail.com` });
+      const m = fs.brevo[0] || { htmlContent: '', textContent: '' };
+      ck(`invoice e-mail: date «${why}» prints as ${want}`, s === 200 && m.textContent.includes('التاريخ: ' + want) && m.htmlContent.includes(want) && !/2920|\u200f/.test(m.textContent), JSON.stringify([s, j, m.textContent.split('\n')[2]]));
+    } }
   ck('invoice e-mail: product names from the order are escaped (no raw tag reaches the HTML)', !mail.htmlContent.includes('<b>x</b>') && mail.htmlContent.includes('&lt;b&gt;x&lt;/b&gt;'), '');
   ck('invoice e-mail: the amounts come from the stored order, not from the request', !!mail.textContent && mail.textContent.includes('9,720'), mail.textContent.slice(0, 200));
   [s, j] = await iv({ orderId: 'OrdRudeAAAAAAAAAAAA', email: 'me2@gmail.com' }, await tok('inv3'));
