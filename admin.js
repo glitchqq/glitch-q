@@ -204,7 +204,7 @@ let _attnLast=null;const _attnX={claims:0};
 function mnSync(){const n=parseInt(document.getElementById('sbPendingBadge')?.textContent,10)||0,b=document.getElementById('mnPend');if(b){b.textContent=n>99?'99+':n;b.style.display=n?'':'none';}}
 function attnGo(tab,f){
   if(tab==='orders'&&f){currentOrderFilter=f;document.querySelectorAll('#tab-orders .filter-btn').forEach(b=>b.classList.toggle('on',(b.getAttribute('onclick')||'').includes("'"+f+"'")));}
-  switchTab(tab);
+  switchTab(tab,tab==='abuse'?'held':tab==='economy'?'review':undefined);   /* the alert is about THAT block: open its group directly */
 }
 /* the extra counters that arrive later from another loader (e.g. waiting reward claims) */
 function attnSet(k,n){_attnX[k]=Number(n)||0;if(_attnLast)renderAttention(_attnLast.orders,_attnLast.users,_attnLast.reports);}
@@ -1823,7 +1823,7 @@ function palBuild(q){
     os.forEach(o=>out.push({ico:'fa-box',txt:(o.product||'طلب')+' — '+(o.totalDZD||0).toLocaleString()+' دج',hint:(o.id||'').slice(0,12),run:()=>{switchTab('orders');const i=document.getElementById('orderSearch');if(i){i.value=o.id;}setTimeout(renderOrders,350);}}));
     const us=D.users.filter(u=>(u.name||'').toLowerCase().includes(q)||(u.email||'').toLowerCase().includes(q)).slice(0,5);
     if(us.length)out.push({grp:'مستخدمون'});
-    us.forEach(u=>out.push({ico:'fa-user',txt:u.name||u.email||'مستخدم',hint:u.email||'',run:()=>{switchTab('users');setTimeout(()=>{const i=document.getElementById('userSearch');if(i){i.value=u.email||u.name||'';renderUsers();}},500);}}));
+    us.forEach(u=>out.push({ico:'fa-user',txt:u.name||u.email||'مستخدم',hint:u.email||'',run:()=>{switchTab('users','list');setTimeout(()=>{const i=document.getElementById('userSearch');if(i){i.value=u.email||u.name||'';renderUsers();}},500);}}));
   }
   return out;
 }
