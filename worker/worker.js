@@ -489,10 +489,10 @@ function priceItems(items, cat) {
   for (const [id, qty] of merged) {
     const prod = cat.products.find(p => p && p.id === id);
     if (!prod || !enabledCats.has(prod.cat)) return { err: 'Product unavailable' };
-    if (prod.stock === false) return { err: 'Out of stock' };
+    const rel = preRelease(prod, today);
+    if (prod.stock === false && !rel) return { err: 'Out of stock' };   // sold out → blocked, UNLESS the owner opened it for pre-order with a future release date (then it is sold ahead of the restock)
     const unit = unitPrice(prod, cat.disc);
     if (!(unit > 0)) return { err: 'Product unavailable' };
-    const rel = preRelease(prod, today);
     if (rel) { nPre++; if (rel > releaseDate) releaseDate = rel; }       // an order with several release dates is delivered once the LAST one has come
     lines.push({ id, name: cleanText(prod.name, 120), qty, unitDZD: unit, prod, rel });
     subtotal += unit * qty;
@@ -2834,7 +2834,7 @@ function maskEmail(e) {
   const [u, d] = String(e).split('@');
   return (u.length <= 2 ? u[0] + '*' : u.slice(0, 2) + '***') + '@' + d;
 }
-const WORKER_V = 23;
+const WORKER_V = 25;
 const MAIL_FROM = { name: 'Glitch Q', email: 'glitchq1q@gmail.com' };
 // A rolling record of the last 40 mails (mail_log/recent — owner/Worker only by the catch-all rule): kind, ok, Brevo's status, a short reason,
 // a MASKED address. It is what the owner reads in the panel's "System check" when "the mail did not arrive". Best effort: never throws.

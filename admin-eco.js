@@ -618,7 +618,7 @@ function dgRow(kind,title,fix){const ic=kind==='ok'?'circle-check':kind==='warn'
 function dgAgo(ms){if(!ms)return '—';const m=Math.round((Date.now()-ms)/60000);if(m<1)return 'الآن';if(m<60)return 'قبل '+m+' دقيقة';const h=Math.round(m/60);if(h<48)return 'قبل '+h+' ساعة';return 'قبل '+Math.round(h/24)+' يوماً';}
 function diagHtml(d){
   const rows=[];
-  rows.push(d.v>=23?dgRow('ok','نسخة الـWorker المنشورة: v'+esc(d.v)):dgRow('bad','نسخة الـWorker قديمة (v'+esc(d.v)+')','الصق ملف worker.js الجديد في Cloudflare ثم Deploy.'));
+  rows.push(d.v>=25?dgRow('ok','نسخة الـWorker المنشورة: v'+esc(d.v)):dgRow('bad','نسخة الـWorker قديمة (v'+esc(d.v)+')','الصق ملف worker.js الجديد (v25: الطلب المسبق للمنتج النافد) في Cloudflare ثم Deploy.'));
   const b=d.brevo||{};
   if(!d.secrets.brevo||b.why==='no_key')rows.push(dgRow('bad','مفتاح Brevo غير موجود في الـWorker','Cloudflare ← Workers ← glitchq-proxy ← Settings ← Variables and Secrets ← أضف BREVO_API_KEY (Secret). بدونه لا يُرسل أي إيميل: لا كود ولا إعادة تعيين ولا فاتورة.'));
   else if(!b.ok)rows.push(dgRow('bad','Brevo رفض المفتاح (رمز '+esc(b.status)+')','المفتاح خاطئ أو ملغى. أنشئ مفتاحاً جديداً: Brevo ← SMTP & API ← API Keys، وضعه في BREVO_API_KEY.'));

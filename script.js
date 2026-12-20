@@ -108,6 +108,8 @@ const T={
     prod_oos:'نفذ مؤقتاً',prod_order:'اطلب الآن',prod_cart:'أضف للسلة',
     pre_tag:'طلب مسبق',pre_rel:'يصدر',pre_btn:'اطلب مسبقاً',
     pre_note:'منتج لم يصدر بعد: يُسلَّم طلبك يوم صدوره. سعرك يُثبَّت عند الطلب، وتاريخ الصدور تحدده الشركة الناشرة وقد يتغيّر.',
+    pre_oos:'نفد المخزون حالياً وسيتوفر في التاريخ المذكور: اطلبه الآن وادفع، ويُسلَّم لك عند توفره. سعرك يُثبَّت عند الطلب.',
+    pre_oos_tag:'نفد · اطلب مسبقاً',
     pre_cart:'سلتك فيها طلب مسبق: يُسلَّم عند صدور المنتج.',
     t_pre_mix:'لا يمكن جمع منتج «طلب مسبق» مع منتجات عادية في طلب واحد. أتمم أحدهما أولاً.',
     prod_val:'القيمة',month:'شهر',copy:'نسخة رقمية',
@@ -253,6 +255,8 @@ const T={
     prod_oos:'Out of Stock',prod_order:'Order Now',prod_cart:'Add to Cart',
     pre_tag:'Pre-order',pre_rel:'Releases',pre_btn:'Pre-order now',
     pre_note:'Not released yet: your order is delivered on the release day. Your price is locked when you order, and the release date is set by the publisher and may change.',
+    pre_oos:'Currently out of stock and due back on the date shown: order and pay now and it is delivered to you when it is available. Your price is locked when you order.',
+    pre_oos_tag:'Sold out · pre-order',
     pre_cart:'Your cart has a pre-order: it is delivered when the product is released.',
     t_pre_mix:'A pre-order item cannot be ordered together with regular items. Finish one of them first.',
     prod_val:'Value',month:'Month',copy:'Digital Copy',
@@ -999,6 +1003,8 @@ function renderHomeCats(){
 ══════════════════════════════════════════ */
 const RE_DAY=/^\d{4}-\d{2}-\d{2}$/;
 function preRel(p){return p&&p.preorder===true&&RE_DAY.test(String(p.releaseDate||''))&&String(p.releaseDate)>algiersDay()?String(p.releaseDate):'';}
+/* truly unavailable: sold out AND not open for pre-order (a sold-out product with a future release date is sold ahead of the restock) */
+function prodGone(p){return !!p&&p.stock===false&&!preRel(p);}
 function preDays(rel){const a=Date.parse(rel+'T00:00:00Z'),b=Date.parse(algiersDay()+'T00:00:00Z');return Number.isFinite(a)&&Number.isFinite(b)?Math.max(0,Math.round((a-b)/86400000)):0;}
 function preDate(rel){try{return new Date(rel+'T12:00:00Z').toLocaleDateString(S.lang==='en'?'en-GB':'ar-u-nu-latn',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});}catch(e){return rel;}}
 function preIn(rel){
@@ -1011,8 +1017,8 @@ function cartPreState(){const l=S.cart.map(c=>!!preRel(PRODS.find(p=>p.id===c.id
 /* one box for the checkout window: what a pre-order means for this order */
 function preNoteHTML(prods){
   const rels=prods.map(p=>preRel(p)).filter(Boolean);if(!rels.length)return '';
-  const last=rels.sort().pop();
-  return `<div class="co-pre"><b><i class="fa-solid fa-hourglass-half"></i> ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(last))}</b><span>${t('pre_note')}</span></div>`;
+  const last=rels.sort().pop(),oos=prods.some(p=>p&&p.stock===false);
+  return `<div class="co-pre"><b><i class="fa-solid fa-hourglass-half"></i> ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(last))}</b><span>${t(oos?'pre_oos':'pre_note')}</span></div>`;
 }
 
 /* ══════════════════════════════════════════
@@ -1032,16 +1038,16 @@ function prodFaceHTML(prod){
 
 function buildProdCard(prod){
   const price=calcPrice(prod);const orig=prod.priceDZD||(prod.val*(RATES[prod.cur||'EUR']||220));
-  const card=document.createElement('div');card.className='pc'+(prod.stock===false?' pc-unavail':'');
-  const disc=DISC.active&&prod.stock!==false,pre=prod.stock!==false?preRel(prod):'';
+  const card=document.createElement('div');const gone=prodGone(prod);card.className='pc'+(gone?' pc-unavail':'');
+  const disc=DISC.active&&!gone,pre=preRel(prod),soldPre=!!pre&&prod.stock===false;
   card.innerHTML=`
     <div class="pc-in">
       <div class="pc-img gface ${prodTone(prod)}${prodHasImg(prod)?' has-img':''}">
         ${prod.badge?`<div class="pc-badge ${prod.badge==='Premium'?'gold':prod.badge==='New'?'new':''}">${san(prod.badge)}</div>`:''}
         ${disc?`<div class="pc-badge pc-disc">-${DISC.value}%</div>`:''}
-        ${prod.stock===false?`<div class="pc-oos-overlay">${t('prod_oos')}</div>`:''}
+        ${gone?`<div class="pc-oos-overlay">${t('prod_oos')}</div>`:''}
         ${prodFaceHTML(prod)}
-        ${pre?`<div class="pc-pre-tag"><i class="fa-solid fa-hourglass-half"></i> ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(pre))}</div>`:''}
+        ${pre?`<div class="pc-pre-tag${soldPre?' is-oos':''}"><i class="fa-solid fa-hourglass-half"></i> ${soldPre?t('pre_oos_tag'):t('pre_tag')} · ${t('pre_rel')} ${san(preDate(pre))}</div>`:''}
       </div>
       <div class="pc-body">
         <div class="pc-type">${san(getCatName(prod.cat))}</div>
@@ -1049,10 +1055,10 @@ function buildProdCard(prod){
         <div class="pc-sub">${san(prod.sub||'')}</div>
         <div class="pc-dzd"><b>${price.toLocaleString('en-US')}</b> دج${disc?` <s>${orig.toLocaleString('en-US')}</s>`:''}</div>
       </div>
-      ${prod.stock!==false?`<button class="pc-cart" onclick="event.stopPropagation();addToCart('${jsq(prod.id)}')" aria-label="${t('prod_cart')}"><i class="fa-solid fa-cart-shopping"></i></button>`:''}
+      ${!gone?`<button class="pc-cart" onclick="event.stopPropagation();addToCart('${jsq(prod.id)}')" aria-label="${t('prod_cart')}"><i class="fa-solid fa-cart-shopping"></i></button>`:''}
     </div>
   `;
-  card.addEventListener('click',()=>{if(prod.stock!==false)openProdDetail(prod);});
+  card.addEventListener('click',()=>{if(!gone)openProdDetail(prod);});
   return card;
 }
 
@@ -1098,7 +1104,7 @@ function openProdDetail(prod){
         ${valText?`<div class="pd-val">${t('prod_val')}: <strong>${san(valText)}</strong></div>`:''}
       </div>
     </div>
-    ${pre?`<div class="pd-pre"><b><i class="fa-solid fa-hourglass-half"></i> ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(pre))} <em>(${san(preIn(pre))})</em></b><span>${t('pre_note')}</span></div>`:''}
+    ${pre?`<div class="pd-pre"><b><i class="fa-solid fa-hourglass-half"></i> ${t('pre_tag')} · ${t('pre_rel')} ${san(preDate(pre))} <em>(${san(preIn(pre))})</em></b><span>${t(prod.stock===false?'pre_oos':'pre_note')}</span></div>`:''}
     <div class="pd-acts">
       <button onclick="addToCart('${jsq(prod.id)}');closeM('prodModal')" class="btn-o"><i class="fa-solid fa-cart-shopping"></i> ${t('prod_cart')}</button>
       <button onclick="closeM('prodModal');openCheckoutForProd('${jsq(prod.id)}')" class="btn-p"><i class="fa-solid fa-${pre?'hourglass-half':'bolt'}"></i> ${t(pre?'pre_btn':'prod_order')}</button>
@@ -1108,7 +1114,7 @@ function openProdDetail(prod){
 }
 
 function openCheckoutForProd(prodId){
-  const prod=PRODS.find(p=>p.id===prodId);if(!prod||prod.stock===false)return;
+  const prod=PRODS.find(p=>p.id===prodId);if(!prod||prodGone(prod))return;
   S.selProd=prod;S.cpn=null;S._cpnDisc=0;const price=calcPrice(prod);S._total=price;
   const valText=getValText(prod);
   const ci=$('coProdInfo');
@@ -1158,7 +1164,7 @@ function addToCart(prodId){
   if(!prodId||typeof prodId!=='string'||prodId.length>50)return;
   const prod=PRODS.find(p=>p.id===prodId);
   if(!prod){toast(t('t_error'),'terr');return;}
-  if(prod.stock===false){toast(t('t_oos'),'twarn');return;}
+  if(prodGone(prod)){toast(t('t_oos'),'twarn');return;}
   {const st=cartPreState();if(S.cart.length&&st.any!==!!preRel(prod)){toast(t('t_pre_mix'),'twarn');return;}}   /* a pre-order is delivered on release day: it is ordered apart from regular items */
   const ex=S.cart.find(c=>c.id===prodId);
   if(ex)ex.qty=(ex.qty||1)+1;else S.cart.push({id:prodId,name:prod.name,sub:prod.sub,price:calcPrice(prod),qty:1,img:prod.img||null});
