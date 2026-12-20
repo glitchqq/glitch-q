@@ -491,12 +491,15 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
       <svg class="lk" viewBox="-10 -4 582 114" role="img" aria-label="Glitch Q"><use href="#gq-lockup"/></svg>
       <div class="sb-role">لوحة تحكم المتجر</div>
     </div>
+    <button type="button" class="sb-search" id="sbSearch" onclick="openPalette()" aria-label="ابحث عن أي شيء في اللوحة"><i class="fa-solid fa-magnifying-glass"></i><span>ابحث عن أي شيء…</span></button>
+    <div class="sb-top" id="sbTop" hidden></div>
     <nav class="sb-nav">
       <div class="sb-section">الرئيسية</div>
       <button class="sb-item on" onclick="switchTab('dashboard')"><i class="fa-solid fa-chart-line"></i> لوحة الإحصاء</button>
       <div class="sb-section">إدارة المتجر</div>
       <button class="sb-item" onclick="switchTab('orders')"><i class="fa-solid fa-inbox"></i> الطلبات <span class="sb-badge" id="sbPendingBadge">0</span></button>
       <button class="sb-item" onclick="switchTab('products')"><i class="fa-solid fa-gamepad"></i> المنتجات والأقسام</button>
+      <button class="sb-item" data-tab="products" data-sub="pre" onclick="switchTab('products','pre')"><i class="fa-solid fa-hourglass-half"></i> الطلب المسبق</button>
       <button class="sb-item" onclick="switchTab('economy')"><i class="fa-solid fa-sack-dollar"></i> الأرباح والنقاط <span class="sb-badge" id="sbClaimBadge" style="background:var(--gold);color:#000">0</span></button>
       <button class="sb-item" onclick="switchTab('coupons')"><i class="fa-solid fa-ticket"></i> الكوبونات والخصومات</button>
       <button class="sb-item" onclick="switchTab('ads')"><i class="fa-solid fa-bullhorn"></i> الإعلانات</button>
@@ -650,7 +653,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 
       <!-- PRODUCTS -->
       <div id="tab-products" class="tab-panel">
-        <div class="sec">
+        <div class="sec" id="sec-cats">
           <div class="sec-title"><i class="fa-solid fa-layer-group"></i> إدارة الأقسام</div>
           <div id="catsList" class="card-list" style="margin-bottom:16px"></div>
           <hr style="border:none;border-top:1px solid var(--brd);margin:16px 0">
@@ -683,7 +686,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           </details>
           <div style="display:flex;gap:8px"><button onclick="addCat()" class="btn btn-c" id="catSaveBtn"><i class="fa-solid fa-plus"></i> إضافة قسم</button><button onclick="clearCatForm()" class="btn btn-o"><i class="fa-solid fa-xmark"></i> مسح</button></div>
         </div>
-        <div class="sec">
+        <div class="sec" id="sec-prods">
           <div class="sec-title"><i class="fa-solid fa-gamepad"></i> إدارة المنتجات</div>
           <div class="filter-row" id="prodCatFilter"></div>
           <div id="prodsList" class="card-list" style="margin-bottom:16px"></div>
@@ -761,6 +764,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
               <input type="date" id="npRel" class="adm-inp" dir="ltr" style="max-width:220px" oninput="pfPre()">
               <div class="pf-hint" id="pfPreHint"></div>
             </div>
+            <div class="pf-hint"><button type="button" class="po-link" onclick="switchTab('products','pre')"><i class="fa-solid fa-layer-group"></i> تريد تفعيل الطلب المسبق على عدة منتجات دفعة واحدة؟ افتح «الطلب المسبق»</button></div>
             <details class="pf-adv"><summary>معرّف المنتج (يُنشأ تلقائياً)</summary>
               <input type="text" id="npId" class="adm-inp" placeholder="ps10-france" dir="ltr" oninput="pf.idTouched=true">
             </details>
@@ -769,6 +773,37 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
               <button onclick="clearProdForm()" class="btn btn-o"><i class="fa-solid fa-xmark"></i> مسح</button>
             </div>
           </div>
+        </div>
+        <div class="sec" id="sec-preorder">
+          <div class="sec-title"><i class="fa-solid fa-hourglass-half"></i> الطلب المسبق (لعدة منتجات دفعة واحدة)</div>
+          <p class="pf-hint" style="margin-bottom:12px">اختر يوم الصدور، حدّد المنتجات، واضغط «تفعيل». يبقى المنتج طلباً مسبقاً حتى يوم الصدور ثم يصبح منتجاً عادياً تلقائياً — لا تحتاج أن تفتح كل منتج.</p>
+          <div class="po-step"><span class="ln-n">1</span> يوم صدور المنتجات</div>
+          <div class="po-date">
+            <input type="date" id="poDate" class="adm-inp" dir="ltr" aria-label="تاريخ الصدور" oninput="poDateChange()">
+            <button type="button" class="filter-btn" onclick="poQuick(7)">بعد أسبوع</button>
+            <button type="button" class="filter-btn" onclick="poQuick(14)">بعد أسبوعين</button>
+            <button type="button" class="filter-btn" onclick="poQuick(30)">بعد شهر</button>
+          </div>
+          <div class="pf-hint" id="poDateHint" role="status"></div>
+          <div class="po-step"><span class="ln-n">2</span> حدّد المنتجات</div>
+          <div class="po-tools">
+            <input type="text" id="poSearch" class="adm-inp" placeholder="ابحث عن منتج…" aria-label="بحث في المنتجات" oninput="poRender()">
+            <select id="poCat" class="adm-sel" aria-label="القسم" onchange="poRender()"></select>
+          </div>
+          <div class="po-tools">
+            <button type="button" class="btn btn-o btn-sm" onclick="poSelAll(true)"><i class="fa-solid fa-check-double"></i> تحديد كل المعروض</button>
+            <button type="button" class="btn btn-o btn-sm" onclick="poSelAll(false)"><i class="fa-solid fa-xmark"></i> إلغاء التحديد</button>
+            <span class="po-count" id="poCount" role="status" aria-live="polite">0 محدّد</span>
+          </div>
+          <div id="poList" class="po-list" role="group" aria-label="المنتجات"></div>
+          <div class="po-step"><span class="ln-n">3</span> احفظ</div>
+          <div class="po-bar">
+            <button type="button" class="btn btn-c" id="poApply" onclick="poSave('on')"><i class="fa-solid fa-hourglass-half"></i> تفعيل الطلب المسبق على المحدّد</button>
+            <button type="button" class="btn btn-o" id="poOff" onclick="poSave('off')"><i class="fa-solid fa-ban"></i> إلغاء الطلب المسبق عن المحدّد</button>
+          </div>
+          <hr style="border:none;border-top:1px solid var(--brd);margin:18px 0">
+          <div class="sec-title sub"><i class="fa-solid fa-calendar-days"></i> المفعّل الآن (حسب يوم الصدور)</div>
+          <div id="poGroups" class="po-groups"></div>
         </div>
         <div class="sec" id="importSec">
           <div class="sec-title"><i class="fa-solid fa-file-import"></i> استيراد قائمة الأسعار (ملصق البطاقات)</div>
@@ -793,7 +828,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           <div id="ecoAudit" class="card-list"></div>
         </div>
 
-        <div class="sec">
+        <div class="sec" id="sec-ecoClaims">
           <div class="sec-title"><i class="fa-solid fa-gift"></i> مكافآت بانتظار التسليم</div>
           <div id="ecoClaims" class="card-list"></div>
         </div>
@@ -808,7 +843,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           </div>
         </div>
 
-        <div class="sec">
+        <div class="sec" id="sec-ecoRules">
           <div class="sec-title"><i class="fa-solid fa-sliders"></i> قواعد النقاط</div>
           <p class="pf-hint" style="margin-bottom:12px">النقاط تُموَّل من <b>ربحك</b> من الطلبات المُسلَّمة فقط. لا يستطيع العميل استبدال مكافأة إلا إذا غطّاها رصيده من أرباحك عليه. النقاط المجانية (يومي/عجلة) تبقى مقفلة حتى تفتحها مشترياته.</p>
           <div class="form-row">
@@ -838,13 +873,13 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           <p class="pf-hint" style="margin-top:6px">كل طلب يُسلَّم يعيد العدّاد من جديد. الانتهاء يُصفّر النقاط وحصّتها من «صندوق المكافآت» معاً، فلا يبقى على المتجر أي التزام. تُخبَر الزبائن قبل الانتهاء برسالة (إن فعّلتَ الرسائل أدناه).</p>
         </div>
 
-        <div class="sec">
+        <div class="sec" id="sec-ecoCost">
           <div class="sec-title"><i class="fa-solid fa-table"></i> أسعار التكلفة وماذا يربح العميل</div>
           <p class="pf-hint" style="margin-bottom:12px">أدخل سعر شرائك لكل منتج (دج). هذه الأرقام تُحفظ في وثيقة خاصة بك ولا تصل إلى الزبائن أو المتصفح العام.</p>
           <div id="ecoCosts" class="eco-tbl"></div>
         </div>
 
-        <div class="sec">
+        <div class="sec" id="sec-ecoRewards">
           <div class="sec-title"><i class="fa-solid fa-award"></i> المكافآت المتاحة للاستبدال</div>
           <div id="ecoRewards" class="card-list" style="margin-bottom:10px"></div>
           <button class="btn btn-o btn-sm" onclick="ecoAddReward()"><i class="fa-solid fa-plus"></i> إضافة مكافأة</button>
@@ -897,7 +932,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 
       <!-- COUPONS -->
       <div id="tab-coupons" class="tab-panel">
-        <div class="sec">
+        <div class="sec" id="sec-discount">
           <div class="sec-title"><i class="fa-solid fa-percent"></i> الخصم العام على الموقع</div>
           <div class="form-row" style="align-items:flex-end;flex-wrap:wrap;gap:12px">
             <div class="toggle-wrap" style="margin-bottom:0;align-self:center">
@@ -910,7 +945,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           <button onclick="saveDiscount()" class="btn btn-c" style="margin-top:12px"><i class="fa-solid fa-save"></i> حفظ الخصم</button>
           <div id="discStatus" style="margin-top:10px;font-size:12px;color:var(--mid)"></div>
         </div>
-        <div class="sec">
+        <div class="sec" id="sec-coupons">
           <div class="sec-title"><i class="fa-solid fa-ticket"></i> كوبونات الخصم</div>
           <div id="cpnList" class="card-list" style="margin-bottom:16px"></div>
           <hr style="border:none;border-top:1px solid var(--brd);margin:16px 0">
@@ -936,7 +971,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 
       <!-- USERS -->
       <div id="tab-users" class="tab-panel">
-        <div class="sec">
+        <div class="sec" id="sec-users">
           <div class="sec-title"><i class="fa-solid fa-users"></i> إدارة المستخدمين</div>
           <div class="search-wrap">
             <i class="fa-solid fa-magnifying-glass"></i>
@@ -945,7 +980,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           <div id="pendBox"></div>
           <div id="usersList" class="card-list"></div>
         </div>
-        <div class="sec">
+        <div class="sec" id="sec-dups">
           <div class="sec-title"><i class="fa-solid fa-clone"></i> الحسابات المكررة</div>
           <p class="pf-hint" style="margin-bottom:12px">يجمع الحسابات التي تصل إلى نفس صندوق البريد (مثلاً <span dir="ltr">a.b@gmail.com</span> و <span dir="ltr">ab@gmail.com</span> و <span dir="ltr">ab+1@gmail.com</span>) حتى لو اختلف الاسم. الحسابات الجديدة المكررة تُمنع تلقائياً بعد تحديث الـ Worker؛ هذا الفحص للحسابات القديمة.</p>
           <button onclick="findDuplicates()" class="btn btn-o"><i class="fa-solid fa-magnifying-glass"></i> افحص الحسابات المكررة</button>
@@ -1104,7 +1139,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           <div id="nlSendMsg" style="margin-top:12px"></div>
         </div>
 
-        <div class="sec">
+        <div class="sec" id="sec-nlSubs">
           <div class="sec-title"><i class="fa-solid fa-envelope"></i> النشرة البريدية</div>
           <div id="nlStats" style="margin-bottom:14px"></div>
           <button onclick="exportNL()" class="btn btn-o" style="margin-bottom:14px"><i class="fa-solid fa-download"></i> تصدير CSV</button>
@@ -1129,16 +1164,16 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
       <div id="tab-abuse" class="tab-panel">
         <div id="frCenter">
           <div class="stats-row" id="frStats"></div>
-          <div class="sec">
+          <div class="sec" id="sec-frHeld">
             <div class="sec-title" style="color:var(--red)"><i class="fa-solid fa-hand"></i> طلبات محجوزة تنتظر قرارك</div>
             <p class="pf-hint" style="margin-bottom:10px">النظام لا يرفض طلباً مشكوكاً فيه من تلقاء نفسه (قد يكون زبوناً حقيقياً) — بل <b>يحجزه</b> ولا يسمح بإرسال الكود قبل أن تؤكد. الخطوة الوحيدة التي تكشف وصلاً مُعدَّلاً هي أن تتأكد بنفسك أن المبلغ وصل في BaridiMob: النظام يكشف الوصل المكرر والحسابات المرتبطة، لكنه لا يستطيع كشف صورة جرى تعديلها.</p>
             <div id="frHeld" class="card-list"></div>
           </div>
-          <div class="sec">
+          <div class="sec" id="sec-frEvents">
             <div class="sec-title"><i class="fa-solid fa-triangle-exclamation"></i> تنبيهات مفتوحة</div>
             <div id="frEvents" class="card-list"></div>
           </div>
-          <div class="sec">
+          <div class="sec" id="sec-frCfg">
             <div class="sec-title"><i class="fa-solid fa-sliders"></i> درجة الصرامة</div>
             <div class="toggle-wrap" style="margin-bottom:12px">
               <label class="toggle"><input type="checkbox" id="frOn" aria-label="تفعيل مكافحة الاحتيال"><span class="toggle-sl"></span></label>
@@ -1166,11 +1201,11 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
             </div>
           </div>
         </div>
-        <div class="sec">
+        <div class="sec" id="sec-abuseList">
           <div class="sec-title"><i class="fa-solid fa-shield-halved"></i> مكافحة الاحتيال والتلاعب</div>
           <div id="abuseList" class="card-list"></div>
         </div>
-        <div class="sec">
+        <div class="sec" id="sec-banned">
           <div class="sec-title"><i class="fa-solid fa-ban"></i> قائمة المحظورين</div>
           <div id="bannedList" class="card-list"></div>
           <div style="margin-top:14px">
@@ -1206,7 +1241,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 
       <!-- SEND -->
       <div id="tab-send" class="tab-panel">
-        <div class="sec">
+        <div class="sec" id="sec-sendCode">
           <div class="sec-title"><i class="fa-solid fa-paper-plane"></i> إرسال كود يدوياً للعميل</div>
           <label class="form-label">رقم الطلب (Order ID)</label>
           <input type="text" id="scOrderId" class="adm-inp" placeholder="رقم الطلب من Firebase">
@@ -1227,7 +1262,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           <input type="text" id="scContact" class="adm-inp" placeholder="example@email.com">
           <button onclick="sendCodeManual()" class="btn btn-c"><i class="fa-solid fa-paper-plane"></i> إرسال الكود</button>
         </div>
-        <div class="sec">
+        <div class="sec" id="sec-bulkPush">
           <div class="sec-title"><i class="fa-solid fa-bullhorn"></i> إرسال إشعار جماعي</div>
           <div class="ai-box" id="aiNBox" style="margin-bottom:12px">
             <div class="ai-head"><i class="fa-solid fa-wand-magic-sparkles"></i> مساعد الكتابة</div>
@@ -1316,7 +1351,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
           </div>
           <div id="diagBody"></div>
         </div>
-        <div class="sec">
+        <div class="sec" id="sec-siteSet">
           <div class="sec-title"><i class="fa-solid fa-sliders"></i> إعدادات الموقع</div>
           <label class="form-label">نص شريط الإعلانات (Ticker)</label>
           <input type="text" id="tickerTxt" class="adm-inp" placeholder="نص الإعلان...">
@@ -1478,5 +1513,7 @@ input:-webkit-autofill,input:-webkit-autofill:focus,textarea:-webkit-autofill,se
 <script src="admin-update.js" defer></script>
 <script src="admin-fx.js" defer></script>
 <script src="admin-fraud.js" defer></script>
+<script src="admin-pre.js" defer></script>
+<script src="admin-nav.js" defer></script>
 </body>
 </html>

@@ -276,3 +276,66 @@ button.fx-err{animation:fxShake .45s}
 /* ads form: the smart-assistant box */
 .ad-ai{border:1px dashed var(--brd2,#3a2a2e);background:rgba(245,34,63,.05);border-radius:14px;padding:14px;margin-bottom:14px}
 .ad-ai .adm-ta{width:100%}
+
+/* ══ round 21 — sections inside the big tabs, search/most-used in the side menu, the pre-order manager ══ */
+
+/* one group of blocks at a time inside a big tab (every block is still in the page; the pills choose which is shown) */
+.sub-off{display:none!important}
+.subnav{position:sticky;top:var(--tb-h,62px);z-index:40;display:flex;gap:8px;margin:-6px 0 16px;padding:10px 0 12px;overflow-x:auto;scrollbar-width:none;background:linear-gradient(180deg,var(--bg) 78%,transparent)}
+.subnav::-webkit-scrollbar{display:none}
+.subnav .sn{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;padding:8px 15px;border-radius:999px;border:1px solid var(--line);background:var(--glass);color:var(--mid);font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+.subnav .sn i{font-size:12px;color:var(--dim)}
+.subnav .sn:hover:not(.on){border-color:var(--line2);color:var(--text)}
+.subnav .sn.on{background:var(--grad);border-color:transparent;color:#fff;box-shadow:0 5px 14px rgba(212,6,42,.3)}
+.subnav .sn.on i{color:#fff}
+@media(max-width:768px){.subnav{margin:-4px -14px 14px;padding:8px 14px 10px}}
+@media(max-width:480px){.subnav{margin:-4px -12px 14px;padding:8px 12px 10px}}
+
+/* side menu: the search box and the three places opened most */
+.sb-search{display:flex;align-items:center;gap:10px;margin:10px 10px 2px;padding:10px 12px;width:calc(100% - 20px);border-radius:var(--r-m);border:1px solid var(--line);background:var(--glass);color:var(--mid);font-size:13px;text-align:right;cursor:pointer}
+.sb-search:hover{border-color:var(--line2);color:var(--text)}
+.sb-search i{color:var(--dim);font-size:13px}
+.sb-top{display:flex;flex-direction:column;gap:2px;margin:10px 10px 0;padding:8px;border-radius:var(--r-m);background:rgba(245,34,63,.07);border:1px solid rgba(245,34,63,.16)}
+.sb-top[hidden]{display:none}
+.sb-top-h{font-size:10.5px;font-weight:700;letter-spacing:.04em;color:var(--pink);padding:0 4px 4px}
+.sb-chip{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:9px;color:var(--text);font-size:12.5px;text-align:right;cursor:pointer}
+.sb-chip:hover{background:rgba(255,255,255,.07)}
+.sb-chip i{width:16px;text-align:center;color:var(--pink);font-size:12px}
+.sb-chip span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* the pre-order manager */
+.po-link{color:var(--pink);font-size:12px;font-weight:600;cursor:pointer;text-align:right;line-height:1.7}
+.po-link:hover{text-decoration:underline}
+.po-step{display:flex;align-items:center;font-size:14px;font-weight:700;color:var(--text);margin:16px 0 8px}
+.po-date{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.po-date .adm-inp{width:auto;min-width:180px}
+#poDateHint.warn{color:var(--gold)}
+.po-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+.po-tools .adm-inp{flex:2 1 200px;min-width:0}
+.po-tools .adm-sel{flex:1 1 150px;min-width:0}
+.po-count{margin-inline-start:auto;font-size:12.5px;font-weight:700;color:var(--pink);font-variant-numeric:tabular-nums}
+.po-list{max-height:360px;overflow-y:auto;border:1px solid var(--line);border-radius:var(--r-m);background:var(--glass);padding:4px}
+.po-row{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:9px;cursor:pointer;transition:background .12s}
+.po-row:hover{background:rgba(255,255,255,.04)}
+.po-row.on{background:rgba(245,34,63,.12)}
+.po-row input{width:18px;height:18px;flex:0 0 auto;accent-color:#f5223f;cursor:pointer}
+.po-nm{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.po-nm b{font-size:13.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.po-nm small{font-size:11.5px;color:var(--dim)}
+.po-tag{flex:0 0 auto;font-style:normal;font-size:11px;font-weight:700;padding:2px 9px;border-radius:999px;background:rgba(255,255,255,.07);color:var(--mid)}
+.po-tag.pre{background:rgba(245,176,34,.15);color:var(--gold)}
+.po-tag.oos{background:rgba(255,92,108,.14);color:var(--red)}
+.po-empty{padding:18px;text-align:center;color:var(--dim);font-size:13px}
+.po-bar{display:flex;flex-wrap:wrap;gap:8px}
+.po-groups{display:flex;flex-direction:column;gap:10px}
+.po-grp{padding:12px 14px;border-radius:var(--r-m);border:1px solid rgba(245,176,34,.3);background:rgba(245,176,34,.06)}
+.po-grp.old{border-color:var(--line);background:var(--glass)}
+.po-gh{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.po-gh b{font-size:14.5px;color:var(--text)}
+.po-gh small{font-size:12px;color:var(--dim)}
+.po-names{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.po-names span{font-size:11.5px;padding:2px 10px;border-radius:999px;background:rgba(255,255,255,.06);color:var(--mid)}
+.po-names .more{background:transparent;color:var(--dim)}
+.po-ga{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.po-ga .po-gd{width:auto;min-width:160px}
+.po-note{margin-top:8px;font-size:11.5px;color:var(--dim)}
