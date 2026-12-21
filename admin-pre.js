@@ -60,7 +60,7 @@
     list.innerHTML = rows.map(p => {
       const on = sel.has(p.id);
       const tags = (isActive(p) ? `<em class="po-tag pre"><i class="fa-solid fa-hourglass-half"></i> ${E(fmt(p.releaseDate))}</em>` : '')
-        + (p.stock === false ? '<em class="po-tag oos">نافد</em>' : '');
+        + (p.stock === false ? `<em class="po-tag oos">${isActive(p) ? 'نافد · يُطلب مسبقاً' : 'نافد'}</em>` : '');
       return `<label class="po-row${on ? ' on' : ''}" data-id="${E(p.id)}"><input type="checkbox" value="${E(p.id)}"${on ? ' checked' : ''}><span class="po-nm"><b>${E(p.name || p.id)}</b><small>${E(valText(p))} · ${E(catName(p.cat))}</small></span>${tags}</label>`;
     }).join('');
     updateCount();
@@ -110,7 +110,7 @@
       const n = left(date);
       if (date <= today()) { toast('يوم الصدور لازم يكون بعد اليوم، وإلا يبقى المنتج عادياً.', 'err'); try { $('poDate').focus(); } catch (e) { /* */ } return; }
       let msg = `تفعيل الطلب المسبق على ${ids.length} منتج؟\n\nيصدرون بتاريخ ${fmt(date)} (بعد ${n} يوم) ثم يصبحون منتجات عادية تلقائياً.`;
-      if (oos) msg += `\n\nملاحظة: ${oos} منهم «نافد» ولن يُطلب قبل أن تجعله «متوفر».`;
+      if (oos) msg += `\n\nملاحظة: ${oos} منهم «نافد» — سيُباع طلباً مسبقاً حتى يوم الصدور (يحجزه الزبون ويدفع الآن ويُسلَّم له في ذلك اليوم). بعد اليوم يعود «نافد» إلى أن تجعله «متوفر» (زر «صدر — اجعلها متوفرة» في الأسفل).`;
       if (n > 365) msg += '\n\nتنبيه: التاريخ بعد أكثر من سنة — تأكد منه.';
       if (!confirm(msg)) return;
       const set = new Set(ids);
@@ -139,18 +139,19 @@
     const t = today();
     const keys = [...g.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a < b ? -1 : a > b ? 1 : 0));
     box.innerHTML = keys.map(k => {
-      const L = g.get(k), up = k && k > t, n = k ? left(k) : 0;
+      const L = g.get(k), up = k && k > t, n = k ? left(k) : 0, so = L.filter(p => p.stock === false).length;
       const names = L.slice(0, 10).map(p => `<span>${E(p.name || p.id)}</span>`).join('') + (L.length > 10 ? `<span class="more">+${L.length - 10}</span>` : '');
       let head, acts, note = '';
       if (up) {
-        head = `<b>يصدر ${E(fmt(k))}</b><small>بعد ${n} يوم · ${L.length} منتج</small>`;
+        head = `<b>يصدر ${E(fmt(k))}</b><small>بعد ${n} يوم · ${L.length} منتج${so ? ` · منها ${so} نافد يُطلب مسبقاً` : ''}</small>`;
         acts = `<input type="date" class="adm-inp po-gd" dir="ltr" value="${E(k)}" min="${E(addDays(1))}" aria-label="تاريخ جديد">
                 <button type="button" class="btn btn-c btn-sm" data-act="redate" data-d="${E(k)}"><i class="fa-solid fa-calendar-check"></i> تغيير التاريخ</button>
                 <button type="button" class="btn btn-o btn-sm" data-act="off" data-d="${E(k)}"><i class="fa-solid fa-ban"></i> إلغاء الطلب المسبق</button>`;
         note = '<div class="po-note">الطلبات التي وصلت قبل التعديل تحتفظ بتاريخها القديم.</div>';
       } else {
-        head = k ? `<b>انتهى — صدرت ${E(fmt(k))}</b><small>${L.length} منتج · صارت عادية تلقائياً</small>` : `<b>تاريخ غير صالح</b><small>${L.length} منتج · تُباع كمنتجات عادية</small>`;
-        acts = `<button type="button" class="btn btn-o btn-sm" data-act="clean" data-d="${E(k)}"><i class="fa-solid fa-broom"></i> تنظيف العلامة</button>`;
+        head = k ? `<b>انتهى — صدرت ${E(fmt(k))}</b><small>${L.length} منتج · ${so ? `${so} منها ما زال «نافد» (لن يُطلب حتى تجعله متوفراً)` : 'صارت عادية تلقائياً'}</small>` : `<b>تاريخ غير صالح</b><small>${L.length} منتج · ${so ? `${so} منها «نافد» ولن يُطلب` : 'تُباع كمنتجات عادية'}</small>`;
+        acts = (so ? `<button type="button" class="btn btn-c btn-sm" data-act="avail" data-d="${E(k)}"><i class="fa-solid fa-circle-check"></i> صدر — اجعلها متوفرة (${so})</button>` : '')
+          + `<button type="button" class="btn btn-o btn-sm" data-act="clean" data-d="${E(k)}"><i class="fa-solid fa-broom"></i> تنظيف العلامة</button>`;
       }
       return `<div class="po-grp${up ? '' : ' old'}" data-d="${E(k)}"><div class="po-gh">${head}</div><div class="po-names">${names}</div><div class="po-ga">${acts}</div>${note}</div>`;
     }).join('');
@@ -170,6 +171,12 @@
     } else if (act === 'off') {
       if (!confirm(`إلغاء الطلب المسبق عن كل منتجات ${fmt(d)}؟\n\nتصبح منتجات عادية فوراً.`)) return;
       mutate(list => { let c = 0; list.forEach(p => { if (matchGroup(p, d)) { delete p.preorder; delete p.releaseDate; c++; } }); return c; }, c => `تم إلغاء الطلب المسبق عن ${c} منتج`);
+    } else if (act === 'avail') {
+      /* the release day came: the sold-out products of this group become «متوفر» again and lose the pre-order mark */
+      const so = prods().filter(p => matchGroup(p, d) && p.stock === false).length;
+      if (!so) { toast('لا يوجد نافد في هذه المجموعة.', 'info'); return; }
+      if (!confirm(`جعل ${so} منتج «متوفر» الآن؟\n\nيصبح بإمكان أي زبون طلبه فوراً، وتُزال علامة الطلب المسبق عن هذه المجموعة.\nتأكد أن المنتجات وصلتك فعلاً.`)) return;
+      mutate(list => { let c = 0; list.forEach(p => { if (matchGroup(p, d)) { if (p.stock === false) { p.stock = true; c++; } delete p.preorder; delete p.releaseDate; } }); return c; }, c => `تم: ${c} منتج صار «متوفر» ولا طلب مسبق عليها`);
     } else if (act === 'clean') {
       mutate(list => { let c = 0; list.forEach(p => { if (matchGroup(p, d)) { delete p.preorder; delete p.releaseDate; c++; } }); return c; }, c => `تم تنظيف ${c} منتج`);
     }

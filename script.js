@@ -956,10 +956,16 @@ function renderHome(){
   try{window.renderSocial&&window.renderSocial();}catch(e){}
 }
 
+/* HOME-PAGE PICKS the owner made in his panel: products carrying a positive whole number in `field` (heroOrd 1..3 / featOrd 1..12), in that order.
+   A product of a hidden section is skipped; nothing picked (or nothing left to show) → the caller falls back to the automatic choice. */
+function homeSel(field,max){
+  const enabled=CATS.filter(c=>c.enabled).map(c=>c.id);
+  return PRODS.filter(p=>p&&enabled.includes(p.cat)&&Number.isInteger(p[field])&&p[field]>0).sort((a,b)=>a[field]-b[field]).slice(0,max);
+}
 function renderHomeProds(){
   const g=$('homeProdsGrid');if(!g)return;g.innerHTML='';
-  const enabled=CATS.filter(c=>c.enabled).map(c=>c.id);
-  PRODS.filter(p=>enabled.includes(p.cat)).slice(0,8).forEach(prod=>g.appendChild(buildProdCard(prod)));
+  const enabled=CATS.filter(c=>c.enabled).map(c=>c.id),sel=homeSel('featOrd',12);
+  (sel.length?sel:PRODS.filter(p=>enabled.includes(p.cat)).slice(0,8)).forEach(prod=>g.appendChild(buildProdCard(prod)));
 }
 
 /* A category's pictogram: the known ones get a brand glyph; anything an admin added keeps the icon they chose
@@ -986,7 +992,7 @@ function renderHomeCats(){
   const g=$('homeCatsGrid');if(!g)return;g.innerHTML='';
   CATS.filter(c=>c.enabled).sort((a,b)=>(a.order||0)-(b.order||0)).forEach(cat=>{
     const el=document.createElement('button');el.className='cat-c';el.dataset.cat=String(cat.id||'');
-    const cnt=PRODS.filter(p=>p.cat===cat.id&&p.stock!==false).length;
+    const cnt=PRODS.filter(p=>p.cat===cat.id&&!prodGone(p)).length;
     const name=S.lang==='en'?(cat.nameEn||cat.name):(cat.name||cat.id);
     const prod_word=S.lang==='en'?'products':'منتج';
     el.innerHTML=`<div class="cat-ico">${catGlyph(cat)}</div><span>${san(name)}</span><small>${cnt} ${prod_word}</small>`;
@@ -1030,7 +1036,7 @@ function prodTone(prod){return prod.img==='ps'?'t-ps':prod.img==='plus'?'t-plus'
 function prodGlyph(prod){return prod.img==='other'?'<i class="fa-solid fa-gift"></i>':prod.img==='ps'?'<i class="fa-brands fa-playstation"></i>':prod.img==='plus'?'<span class="gf-plus">+</span>':'<i class="fa-solid fa-gamepad"></i>';}
 function prodHasImg(prod){return !!(prod.imgUrl&&isValidUrl(prod.imgUrl));}
 function prodFaceHTML(prod){
-  if(prodHasImg(prod))return `<img src="${san(prod.imgUrl)}" alt="${san(prod.name)}" loading="lazy">`;
+  if(prodHasImg(prod)){const u=san(prod.imgUrl);return `<img class="gf-bg" src="${u}" alt="" aria-hidden="true" loading="lazy" decoding="async"><img class="gf-pic" src="${u}" alt="${san(prod.name)}" loading="lazy" decoding="async">`;}   /* styled in store-img.css: the store's stage around any picture */
   const v=String(getValText(prod)||(S.lang==='en'&&prod.nameEn?prod.nameEn:prod.name)||'').slice(0,22),m=v.match(/^\s*([\d.,]+)\s*(.*)$/);
   const val=m?`<span class="n">${san(m[1])}</span>${m[2]?`<span class="u">${san(m[2])}</span>`:''}`:`<span class="n txt">${san(v)}</span>`;
   return `<span class="gf-top">${san(getCatName(prod.cat))}</span><b class="gf-val">${val}</b><span class="gf-ico">${prodGlyph(prod)}</span><span class="gf-band"></span>`;
@@ -1067,11 +1073,16 @@ function buildProdCard(prod){
 function renderHeroFan(){
   const art=$('heroArt'),fan=$('heroFan');if(!art||!fan)return;
   fan.innerHTML='';
-  const enabled=CATS.filter(c=>c.enabled).map(c=>c.id),seen=new Set(),pick=[];
-  PRODS.filter(p=>enabled.includes(p.cat)&&p.stock!==false).forEach(p=>{if(pick.length<3&&!seen.has(p.cat)){seen.add(p.cat);pick.push(p);}});
-  PRODS.filter(p=>enabled.includes(p.cat)&&p.stock!==false).forEach(p=>{if(pick.length<3&&!pick.includes(p))pick.push(p);});
+  const enabled=CATS.filter(c=>c.enabled).map(c=>c.id),seen=new Set();
+  /* the owner's own picks first (sold-out products without a pre-order are skipped); with none, the store chooses by itself as before */
+  let pick=homeSel('heroOrd',3).filter(p=>!prodGone(p));const chosen=pick.length>0;
+  if(!chosen){
+    PRODS.filter(p=>enabled.includes(p.cat)&&!prodGone(p)).forEach(p=>{if(pick.length<3&&!seen.has(p.cat)){seen.add(p.cat);pick.push(p);}});
+    PRODS.filter(p=>enabled.includes(p.cat)&&!prodGone(p)).forEach(p=>{if(pick.length<3&&!pick.includes(p))pick.push(p);});
+  }
   art.classList.toggle('has-fan',pick.length>0);
-  const slots=pick.length===1?[0]:pick.length===2?[1,2]:[1,0,2];     /* 0 = centre, 1/2 = sides */
+  /* 0 = centre, 1/2 = sides. Owner's picks: first = the standout in the middle; automatic: the older order (centre is the second card) */
+  const slots=pick.length===1?[0]:pick.length===2?[1,2]:chosen?[0,1,2]:[1,0,2];
   pick.forEach((p,i)=>{
     const b=document.createElement('button');b.type='button';b.className='hf hf'+slots[i];
     b.setAttribute('aria-label',p.name||'');

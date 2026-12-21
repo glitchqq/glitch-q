@@ -1,0 +1,27 @@
+/* GLITCH Q — a product picture in the STORE'S IDENTITY (round 22).
+   Any picture the owner adds (a photo of a disc case, a screenshot, a studio shot on white…) is shown the same way everywhere
+   (product card, hero fan, product window — and the owner's panel preview, which loads this same file):
+     · a dark crimson stage behind it, with a blurred, darkened copy of the picture itself so its own colours melt into the stage;
+     · the picture sits whole (never cropped) and its edges fade into that stage, so no hard rectangle shows;
+     · a crimson tint + faint scan lines + a soft vignette over everything, like the rest of the site.
+   Faces with no picture (the generated gift-card faces) are untouched. */
+.gface.has-img{position:relative;overflow:hidden;isolation:isolate;padding:0;background:radial-gradient(120% 95% at 50% 30%,#32091a 0%,#0e0409 58%,#050507 100%)}
+.gface.has-img .gf-band{display:none}
+.gface.has-img::before{content:'';display:block;position:absolute;inset:0;z-index:2;pointer-events:none;
+  background:
+    radial-gradient(125% 100% at 50% 42%,transparent 52%,rgba(5,5,7,.6) 100%),
+    linear-gradient(180deg,transparent 55%,rgba(5,5,7,.5) 100%),
+    linear-gradient(155deg,rgba(225,6,44,.2),rgba(225,6,44,0) 52%),
+    repeating-linear-gradient(0deg,rgba(255,255,255,.03) 0 1px,transparent 1px 3px);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),inset 0 -34px 40px -30px rgba(225,6,44,.45)}
+.gface.has-img img{position:absolute;display:block}
+.gface.has-img .gf-bg{inset:-14%;width:128%;height:128%;object-fit:cover;filter:blur(16px) saturate(1.3) brightness(.4);z-index:0}
+.gface.has-img .gf-pic{inset:0;margin:auto;width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain;z-index:1;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 6%,#000 94%,transparent 100%),linear-gradient(180deg,transparent 0,#000 6%,#000 94%,transparent 100%);
+  -webkit-mask-composite:source-in;
+  mask-image:linear-gradient(90deg,transparent 0,#000 6%,#000 94%,transparent 100%),linear-gradient(180deg,transparent 0,#000 6%,#000 94%,transparent 100%);
+  mask-composite:intersect}
+/* a picture without a box of its own (older cached markup): keep it filling the face */
+.gface.has-img>img:only-of-type:not(.gf-pic):not(.gf-bg){inset:0;width:100%;height:100%;object-fit:cover}
+/* the small tag on a sold-out product that is open for pre-order may need two lines on a narrow card */
+.pc-pre-tag.is-oos{white-space:normal;line-height:1.3}
