@@ -64,7 +64,7 @@
   /* ── featured list ── */
   function renderFeat() {
     const box = $('hmFeat'); if (!box) return;
-    const c = $('hmFeatCount'); if (c) c.textContent = `${feat.length} / ${MAX_FEAT}`;
+    const c = $('hmFeatCount'); if (c) c.textContent = `${feat.length} من ${MAX_FEAT}`;
     if (!feat.length) { box.innerHTML = '<div class="po-empty">لم تختر شيئاً — المتجر يعرض أول 8 منتجات تلقائياً.</div>'; return; }
     box.innerHTML = feat.map((id, i) => {
       const p = byId(id); if (!p) return '';

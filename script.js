@@ -1035,8 +1035,16 @@ function preNoteHTML(prods){
 function prodTone(prod){return prod.img==='ps'?'t-ps':prod.img==='plus'?'t-plus':'t-game';}
 function prodGlyph(prod){return prod.img==='other'?'<i class="fa-solid fa-gift"></i>':prod.img==='ps'?'<i class="fa-brands fa-playstation"></i>':prod.img==='plus'?'<span class="gf-plus">+</span>':'<i class="fa-solid fa-gamepad"></i>';}
 function prodHasImg(prod){return !!(prod.imgUrl&&isValidUrl(prod.imgUrl));}
+/* A picture whose shape is close to its frame fills the frame (poster look, no letterbox); any other shape stays whole on the stage with a blurred backdrop.
+   The frame's shape is known from its kind (product card 16:11, hero card and product window 3:4), so this never depends on layout or on a hidden page. */
+function gfFit(im){try{const f=im&&im.parentNode;if(!f||!im.naturalWidth||!im.naturalHeight)return;const fa=f.classList.contains('pc-img')?16/11:3/4,r=(im.naturalWidth/im.naturalHeight)/fa;let fill=r>0.8&&r<1.25;
+  if(fill&&im.crossOrigin){   /* the store's own pictures can be read: a cut-out (see-through corners, background removed) is never cropped */
+    const c=document.createElement('canvas');c.width=c.height=8;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(im,0,0,8,8);const d=x.getImageData(0,0,8,8).data;
+    if(d[3]<250||d[31]<250||d[227]<250||d[255]<250)fill=false;
+  }
+  f.classList.toggle('gf-fill',fill);}catch(e){}}
 function prodFaceHTML(prod){
-  if(prodHasImg(prod)){const u=san(prod.imgUrl);return `<img class="gf-bg" src="${u}" alt="" aria-hidden="true" loading="lazy" decoding="async"><img class="gf-pic" src="${u}" alt="${san(prod.name)}" loading="lazy" decoding="async">`;}   /* styled in store-img.css: the store's stage around any picture */
+  if(prodHasImg(prod)){const u=san(prod.imgUrl);return `<img class="gf-bg" src="${u}" alt="" aria-hidden="true" loading="lazy" decoding="async"><img class="gf-pic" src="${u}" alt="${san(prod.name)}" loading="lazy" decoding="async"${String(prod.imgUrl).startsWith(WORKER+'/img/')?' crossorigin="anonymous" onerror="if(this.crossOrigin){this.removeAttribute(\'crossorigin\');this.src=this.src;}"':''} onload="gfFit(this)">`;}   /* styled in store-img.css: the store's stage around any picture */
   const v=String(getValText(prod)||(S.lang==='en'&&prod.nameEn?prod.nameEn:prod.name)||'').slice(0,22),m=v.match(/^\s*([\d.,]+)\s*(.*)$/);
   const val=m?`<span class="n">${san(m[1])}</span>${m[2]?`<span class="u">${san(m[2])}</span>`:''}`:`<span class="n txt">${san(v)}</span>`;
   return `<span class="gf-top">${san(getCatName(prod.cat))}</span><b class="gf-val">${val}</b><span class="gf-ico">${prodGlyph(prod)}</span><span class="gf-band"></span>`;

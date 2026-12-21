@@ -21,6 +21,9 @@
   -webkit-mask-composite:source-in;
   mask-image:linear-gradient(90deg,transparent 0,#000 6%,#000 94%,transparent 100%),linear-gradient(180deg,transparent 0,#000 6%,#000 94%,transparent 100%);
   mask-composite:intersect}
+/* a picture whose shape is close to its frame's (decided by gfFit in script.js) fills the frame: the stage tint and vignette above carry the edges */
+.gface.has-img.gf-fill .gf-pic{inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;-webkit-mask-image:none;mask-image:none}
+.gface.has-img.gf-fill .gf-bg{display:none}
 /* a picture without a box of its own (older cached markup): keep it filling the face */
 .gface.has-img>img:only-of-type:not(.gf-pic):not(.gf-bg){inset:0;width:100%;height:100%;object-fit:cover}
 /* the small tag on a sold-out product that is open for pre-order may need two lines on a narrow card */

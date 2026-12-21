@@ -581,11 +581,15 @@ async function catIconPick(inp){
 }
 /* ── Product picture: choose a file on the device → shrunk here → the Worker keeps it and answers with an https link (needs Worker v15), or paste a link ── */
 let pImgBusy=false;
+/* same rule as the store (script.js gfFit): a picture close to its frame's shape fills it, any other shape stays whole */
+function gfFit(im){try{const f=im&&im.parentNode;if(!f||!im.naturalWidth||!im.naturalHeight)return;const fa=f.classList.contains('sf-card')?16/11:3/4,r=(im.naturalWidth/im.naturalHeight)/fa;let fill=r>0.8&&r<1.25;
+  if(fill&&im.crossOrigin){const c=document.createElement('canvas');c.width=c.height=8;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(im,0,0,8,8);const d=x.getImageData(0,0,8,8).data;if(d[3]<250||d[31]<250||d[227]<250||d[255]<250)fill=false;}
+  f.classList.toggle('gf-fill',fill);}catch(e){}}
 function prodImgShow(){
   const box=document.getElementById('pfImgPrev');if(!box)return;
   const u=safeUrl((document.getElementById('npImgUrl')||{value:''}).value.trim())||'';
   /* the same markup + stylesheet (store-img.css) the store uses: what you see here is what customers see */
-  const face=cls=>`<div class="gface has-img ${cls}"><img class="gf-bg" src="${esc(u)}" alt="" aria-hidden="true"><img class="gf-pic" src="${esc(u)}" alt=""></div>`;
+  const face=cls=>`<div class="gface has-img ${cls}"><img class="gf-bg" src="${esc(u)}" alt="" aria-hidden="true"><img class="gf-pic" src="${esc(u)}" alt=""${u.startsWith(WORKER+'/img/')?' crossorigin="anonymous" onerror="if(this.crossOrigin){this.removeAttribute(\'crossorigin\');this.src=this.src;}"':''} onload="gfFit(this)"></div>`;
   box.innerHTML=u?`<div class="sf-prev"><div class="sf-cap">كما سيظهر في المتجر</div><div class="sf-row">${face('sf-card')}${face('sf-hero')}</div><button type="button" class="btn btn-o" onclick="prodImgClear()">إزالة الصورة</button></div>`:'';
 }
 function prodImgClear(){document.getElementById('npImgUrl').value='';const f=document.getElementById('npImgFile');if(f)f.value='';prodImgShow();const st=document.getElementById('pfImgState');if(st)st.textContent='تمت إزالة الصورة — اضغط حفظ المنتج.';}
