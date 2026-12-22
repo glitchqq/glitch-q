@@ -22,6 +22,7 @@
       { id: 'prods', label: 'المنتجات', ico: 'fa-gamepad', secs: ['sec-prods'] },
       { id: 'cats', label: 'الأقسام', ico: 'fa-layer-group', secs: ['sec-cats'] },
       { id: 'pre', label: 'الطلب المسبق', ico: 'fa-hourglass-half', secs: ['sec-preorder'] },
+      { id: 'home', label: 'منتجات الرئيسية', ico: 'fa-house', secs: ['sec-home'] },
       { id: 'import', label: 'استيراد الأسعار', ico: 'fa-file-import', secs: ['importSec'] }
     ],
     economy: [
@@ -85,6 +86,8 @@
   const FEATS = [
     ['products', 'pre', 'تفعيل الطلب المسبق لعدة منتجات', 'طلب مسبق حجز مسبق تاريخ صدور تاريخ الصدور preorder pre-order جماعي كل المنتجات'],
     ['products', 'pre', 'تغيير تاريخ الصدور / إلغاء الطلب المسبق', 'تاريخ صدور تأجيل الغاء طلب مسبق'],
+    ['products', 'home', 'اختيار منتجات الصفحة الرئيسية', 'الصفحة الرئيسية الرئيسية واجهة الموقع بطاقات مميزة المنتجات المعروضة تحديد اختيار ما يظهر هيرو home'],
+    ['products', 'home', 'ترتيب البطاقات المميزة', 'ترتيب بطاقات مميزة المنتجات الاولى الظاهرة'],
     ['products', 'prods', 'إضافة منتج جديد', 'اضافة منتج بطاقة اشتراك لعبة سعر جديد'],
     ['products', 'prods', 'تعديل سعر منتج أو اسمه', 'تعديل سعر منتج اسم صورة وصف'],
     ['products', 'prods', 'متوفر / نافد (المخزون)', 'مخزون نفذ نافد متوفر نفاد'],

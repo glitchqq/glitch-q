@@ -200,7 +200,7 @@ function seed() {
 
 /* ───────── access control basics ───────── */
 seed();
-let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v23', s === 200 && j.ok && j.v === 23, JSON.stringify(j));
+let [s, j] = await call('/health', null, { method: 'GET' }); ck('health ok and reports Worker v25', s === 200 && j.ok && j.v === 25, JSON.stringify(j));
 [s] = await call('/health', null, { method: 'GET', origin: 'https://evil.example' }); ck('foreign Origin → 403', s === 403);
 [s] = await call('/health', null, { method: 'GET', origin: 'https://glitchqq.github.io.evil.com' }); ck('lookalike Origin (prefix attack) → 403', s === 403, s);
 [s] = await call('/health', null, { method: 'GET', origin: '' }); ck('no Origin → 403', s === 403, s);
@@ -649,7 +649,7 @@ seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'OFFX', type: 'fixe
 seed(); _bump(); put('settings/coupons', { coupons: [{ code: 'FULL', type: 'fixed', value: 300, active: true, featured: true, maxUses: 2, usedCount: 2 }] });
 [s, j] = await call('/offer', null, { method: 'GET' }); ck('offer: featured but fully used → ok:false', j.ok === false, JSON.stringify(j));
 { const ip = '9.9.9.9'; let last = 0; for (let i = 0; i < 70; i++) [last] = await call('/offer', null, { method: 'GET', ip }); ck('offer: per-IP rate limit', last === 429, last); }
-[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v23', j.v === 23, JSON.stringify(j));
+[s, j] = await call('/health', null, { method: 'GET' }); ck('health reports v25', j.v === 25, JSON.stringify(j));
 
 /* ───────── reset-password limiter, maintenance/ticker ───────── */
 seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { text: 'hello' });
@@ -990,7 +990,7 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
   seed();
   let [st, jj] = await call('/admin/diag', { idToken: await tok('u1'), action: 'run' }); ck('system check: an ordinary customer is refused', st === 403);
   [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' });
-  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 23 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
+  ck('system check: reports version, secrets present, Brevo plan + sender, Firebase link generation, push and the mail log', st === 200 && jj.ok && jj.v === 25 && jj.secrets.brevo === true && jj.brevo.ok === true && jj.brevo.plan[0].credits === 287 && jj.brevo.sender.found === true && jj.brevo.sender.active === true && jj.firebase.ok === true && jj.push && Array.isArray(jj.mail), JSON.stringify(jj).slice(0, 300));
   ck('system check: warns that the sender is a free mailbox (Gmail) — the usual reason mail lands in spam', jj.brevo.sender.freeMailbox === true);
   fs.brevoSenders = []; [st, jj] = await call('/admin/diag', { idToken: await adm(), action: 'run' }); fs.brevoSenders = null;
   ck('system check: a sender Brevo does not know is reported', st === 200 && jj.brevo.sender.found === false);
@@ -2374,6 +2374,12 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
     { id: 'pre6', cat: 'psn', name: 'Str Flag', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, preorder: 'true', releaseDate: day(10) },
     { id: 'pre7', cat: 'psn', name: 'Bad Date', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, preorder: true, releaseDate: '2026-13-45x' },
     { id: 'pre8', cat: 'psn', name: 'Soldout Pre', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, preorder: true, releaseDate: day(5), stock: false },
+    { id: 'oos1', cat: 'psn', name: 'Sold Out Card', val: 50, cur: '$', sym: '$', sub: 'US', priceDZD: 11000, stock: false },
+    { id: 'oos2', cat: 'psn', name: 'Sold Out Due Today', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, stock: false, preorder: true, releaseDate: day(0) },
+    { id: 'oos3', cat: 'psn', name: 'Sold Out Past', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, stock: false, preorder: true, releaseDate: day(-2) },
+    { id: 'oos4', cat: 'psn', name: 'Sold Out No Date', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, stock: false, preorder: true },
+    { id: 'oos5', cat: 'psn', name: 'Sold Out Str Flag', val: 1, cur: 'copy', sub: 'PS5', priceDZD: 7000, stock: false, preorder: 'true', releaseDate: day(9) },
+    { id: 'oos6', cat: 'psn', name: 'Sold Out Pre Card', val: 25, cur: '$', sym: '$', sub: 'US', priceDZD: 5500, stock: false, preorder: true, releaseDate: day(12) },
   ] });
   const hb = { pay: 'hand', recv: 'phone', phone: '0555123456' };
   const tkn = async () => { const id = 'pre' + Math.random().toString(36).slice(2, 8); put('users/' + id, { points: 5, notifications: [] }); return [id, await mk({ sub: id })]; };
@@ -2396,7 +2402,25 @@ seed(); put('settings/maintenance', { active: true }); put('settings/ticker', { 
     o = get('orders/' + j.orderId);
     ck(`pre-order: ${why} → ordinary order (no preorder fields)`, s === 200 && !('preorder' in o) && !('releaseDate' in o), JSON.stringify([s, j]));
   }
-  [s, j] = await order({ ...hb, items: [{ id: 'pre8', qty: 1 }] }, { token: (await tkn())[1] }); ck('pre-order: a sold-out pre-order is refused like any sold-out product', s === 400 && /stock/i.test(j.error), JSON.stringify([s, j]));
+  // SOLD-OUT + PRE-ORDER (v25): a sold-out product the owner opened for pre-order with a FUTURE release date is sold ahead of the restock
+  [s, j] = await order({ ...hb, items: [{ id: 'pre8', qty: 1 }] }, { token: (await tkn())[1] });
+  o = get('orders/' + j.orderId);
+  ck('sold-out pre-order: stock:false + preorder + future date → the order is accepted and marked preorder with the date', s === 200 && o.preorder === true && o.releaseDate === day(5) && j.preorder === true && o.items[0].rel === day(5), JSON.stringify([s, j, o]));
+  [s, j] = await order({ ...hb, items: [{ id: 'oos6', qty: 2 }] }, { token: (await tkn())[1] });
+  o = get('orders/' + j.orderId);
+  ck('sold-out pre-order: qty 2 → total 11000, release date kept per line', s === 200 && o.totalDZD === 11000 && o.releaseDate === day(12) && o.items[0].qty === 2 && o.items[0].rel === day(12), JSON.stringify([s, j, o]));
+  for (const [id, why] of [['oos1', 'sold out, not a pre-order'], ['oos2', 'sold out, release day arrived (back to the plain stock rule)'], ['oos3', 'sold out, release date passed'], ['oos4', 'sold out, pre-order without a date'], ['oos5', 'sold out, preorder flag is a string, not true']]) {
+    const n1 = [...fs.docs.keys()].filter(k => k.startsWith('orders/')).length;
+    [s, j] = await order({ ...hb, items: [{ id, qty: 1 }] }, { token: (await tkn())[1] });
+    ck(`sold-out pre-order: ${why} → refused (Out of stock) and nothing created`, s === 400 && /stock/i.test(j.error) && [...fs.docs.keys()].filter(k => k.startsWith('orders/')).length === n1, JSON.stringify([s, j]));
+  }
+  [s, j] = await order({ ...hb, items: [{ id: 'oos6', qty: 1 }, { id: 'p1', qty: 1 }] }, { token: (await tkn())[1] });
+  ck('sold-out pre-order: together with an ordinary in-stock item → 400 preorder_mix', s === 400 && j.code === 'preorder_mix', JSON.stringify([s, j]));
+  [s, j] = await order({ ...hb, items: [{ id: 'oos6', qty: 1 }, { id: 'oos1', qty: 1 }] }, { token: (await tkn())[1] });
+  ck('sold-out pre-order: together with a plain sold-out item → refused (Out of stock)', s === 400 && /stock/i.test(j.error), JSON.stringify([s, j]));
+  [s, j] = await order({ ...hb, items: [{ id: 'oos6', qty: 1 }, { id: 'pre1', qty: 1 }] }, { token: (await tkn())[1] });
+  o = get('orders/' + j.orderId);
+  ck('sold-out pre-order: two pre-orders (one sold out, one in stock) → one order, waits for the later date', s === 200 && o.preorder === true && o.releaseDate === day(12) && o.totalDZD === 5500 + 9000, JSON.stringify([s, j, o]));
 
   // no mixing with ordinary items; two pre-orders → delivered after the LAST date
   const n0 = [...fs.docs.keys()].filter(k => k.startsWith('orders/')).length;

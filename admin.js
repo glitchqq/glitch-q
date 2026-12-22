@@ -581,12 +581,57 @@ async function catIconPick(inp){
 }
 /* ── Product picture: choose a file on the device → shrunk here → the Worker keeps it and answers with an https link (needs Worker v15), or paste a link ── */
 let pImgBusy=false;
+/* same rule as the store (script.js gfFit): a picture close to its frame's shape fills it, any other shape stays whole */
+function gfFit(im){try{const f=im&&im.parentNode;if(!f||!im.naturalWidth||!im.naturalHeight)return;const fa=f.classList.contains('sf-card')?16/11:3/4,r=(im.naturalWidth/im.naturalHeight)/fa;let fill=r>0.8&&r<1.25;
+  if(fill&&im.crossOrigin){const c=document.createElement('canvas');c.width=c.height=8;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(im,0,0,8,8);const d=x.getImageData(0,0,8,8).data;if(d[3]<250||d[31]<250||d[227]<250||d[255]<250)fill=false;}
+  f.classList.toggle('gf-fill',fill);}catch(e){}}
 function prodImgShow(){
   const box=document.getElementById('pfImgPrev');if(!box)return;
   const u=safeUrl((document.getElementById('npImgUrl')||{value:''}).value.trim())||'';
-  box.innerHTML=u?`<img src="${esc(u)}" alt="" style="height:64px;width:64px;object-fit:cover;border-radius:10px"> <button type="button" class="btn btn-o" onclick="prodImgClear()">إزالة الصورة</button>`:'';
+  /* the same markup + stylesheet (store-img.css) the store uses: what you see here is what customers see */
+  const face=cls=>`<div class="gface has-img ${cls}"><img class="gf-bg" src="${esc(u)}" alt="" aria-hidden="true"><img class="gf-pic" src="${esc(u)}" alt=""${u.startsWith(WORKER+'/img/')?' crossorigin="anonymous" onerror="if(this.crossOrigin){this.removeAttribute(\'crossorigin\');this.src=this.src;}"':''} onload="gfFit(this)"></div>`;
+  box.innerHTML=u?`<div class="sf-prev"><div class="sf-cap">كما سيظهر في المتجر</div><div class="sf-row">${face('sf-card')}${face('sf-hero')}</div><button type="button" class="btn btn-o" onclick="prodImgClear()">إزالة الصورة</button></div>`:'';
 }
 function prodImgClear(){document.getElementById('npImgUrl').value='';const f=document.getElementById('npImgFile');if(f)f.value='';prodImgShow();const st=document.getElementById('pfImgState');if(st)st.textContent='تمت إزالة الصورة — اضغط حفظ المنتج.';}
+/* Studio shot on a plain background (white, black, grey)? Make that background see-through so the product stands on the store's own stage.
+   Only when the picture's whole border is one flat colour and the removed area is a sensible part of the picture; anything else (a photo of a desk,
+   a scene, a poster that fills the frame) is left exactly as it is. Returns a new canvas (cropped to the product with a margin) or null. */
+function prodCutFlatBg(cv){
+  try{
+    const w=cv.width,h=cv.height;if(w<40||h<40)return null;
+    const ctx=cv.getContext('2d',{willReadFrequently:true}),im=ctx.getImageData(0,0,w,h),d=im.data;
+    const px=(x,y)=>{const i=(y*w+x)*4;return[d[i],d[i+1],d[i+2],d[i+3]];};
+    const bs=[];for(let x=0;x<w;x+=Math.max(1,w>>6)){bs.push(px(x,0),px(x,h-1));}for(let y=0;y<h;y+=Math.max(1,h>>6)){bs.push(px(0,y),px(w-1,y));}
+    const med=k=>{const a=bs.map(p=>p[k]).sort((m,n)=>m-n);return a[a.length>>1];};
+    const bg=[med(0),med(1),med(2)];
+    const dist=(r,g,b)=>Math.abs(r-bg[0])+Math.abs(g-bg[1])+Math.abs(b-bg[2]);
+    const T=42;                                            // sum of channel differences that still counts as «the same background»
+    if(bs.filter(p=>p[3]>200&&dist(p[0],p[1],p[2])<=T).length<bs.length*0.94)return null;   // the border is not one flat colour
+    const seen=new Uint8Array(w*h),st=[];
+    const push=(x,y)=>{if(x<0||y<0||x>=w||y>=h)return;const k=y*w+x;if(seen[k])return;const i=k*4;if(d[i+3]>8&&dist(d[i],d[i+1],d[i+2])>T)return;seen[k]=1;st.push(k);};
+    for(let x=0;x<w;x++){push(x,0);push(x,h-1);}for(let y=0;y<h;y++){push(0,y);push(w-1,y);}
+    while(st.length){const k=st.pop(),x=k%w,y=(k/w)|0;push(x+1,y);push(x-1,y);push(x,y+1);push(x,y-1);}
+    let n=0;for(let k=0;k<seen.length;k++)if(seen[k])n++;
+    const frac=n/(w*h);if(frac<0.06||frac>0.78)return null;   // nothing worth removing / the «background» swallowed the product
+    // soft edge: the fringe next to the removed area (colours that are half background) becomes half see-through
+    const out=ctx.createImageData(w,h),o=out.data;o.set(d);
+    let x0=w,y0=h,x1=-1,y1=-1;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const k=y*w+x,i=k*4;
+      if(seen[k]){o[i+3]=0;continue;}
+      const near=(x>0&&seen[k-1])||(x<w-1&&seen[k+1])||(y>0&&seen[k-w])||(y<h-1&&seen[k+w]);
+      if(near)o[i+3]=dist(d[i],d[i+1],d[i+2])<=T*2.2?90:170;
+      if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+    }
+    if(x1<x0||y1<y0)return null;
+    const bw=x1-x0+1,bh=y1-y0+1;if(bw<w*0.12||bh<h*0.12)return null;
+    const pad=Math.round(Math.max(bw,bh)*0.09);          // a margin so the store's soft edge never touches the product
+    const tmp=document.createElement('canvas');tmp.width=w;tmp.height=h;tmp.getContext('2d').putImageData(out,0,0);
+    const res=document.createElement('canvas');res.width=bw+pad*2;res.height=bh+pad*2;
+    res.getContext('2d').drawImage(tmp,x0,y0,bw,bh,pad,pad,bw,bh);
+    return res;
+  }catch(e){return null;}
+}
 async function prodImgPick(inp){
   const f=inp.files&&inp.files[0];if(!f||pImgBusy)return;
   const st=document.getElementById('pfImgState');
@@ -595,18 +640,29 @@ async function prodImgPick(inp){
   pImgBusy=true;if(st)st.textContent='جارٍ تجهيز الصورة ورفعها…';
   try{
     const bmp=await createImageBitmap(f);
-    let out='';
-    for(const [max,q] of [[720,.86],[640,.8],[560,.74],[480,.68],[400,.6],[320,.55]]){
-      const k=Math.min(1,max/Math.max(bmp.width,bmp.height)),w=Math.max(1,Math.round(bmp.width*k)),h=Math.max(1,Math.round(bmp.height*k));
-      const cv=document.createElement('canvas');cv.width=w;cv.height=h;cv.getContext('2d').drawImage(bmp,0,0,w,h);
-      let d=cv.toDataURL('image/webp',q);if(!d.startsWith('data:image/webp'))d=cv.toDataURL('image/jpeg',q);   // browsers without WebP encoding fall back to JPEG
-      if(d.length*0.75<=150*1024){out=d;break;}
+    const fit=(src,alpha)=>{                               // shrink until it fits 150 KB; a picture with see-through parts is kept as WebP (or PNG where the browser cannot write WebP)
+      for(const [max,q] of [[720,.86],[640,.8],[560,.74],[480,.68],[400,.6],[320,.55]]){
+        const k=Math.min(1,max/Math.max(src.width,src.height)),w=Math.max(1,Math.round(src.width*k)),h=Math.max(1,Math.round(src.height*k));
+        const cv=document.createElement('canvas');cv.width=w;cv.height=h;cv.getContext('2d').drawImage(src,0,0,w,h);
+        let d=cv.toDataURL('image/webp',q);
+        if(!d.startsWith('data:image/webp'))d=alpha?cv.toDataURL('image/png'):cv.toDataURL('image/jpeg',q);   // browsers without WebP encoding fall back (JPEG has no see-through parts → PNG then)
+        if(d.length*0.75<=150*1024)return d;
+      }
+      return '';
+    };
+    let out='',cut=false;
+    const wantCut=!!(document.getElementById('npImgCut')&&document.getElementById('npImgCut').checked);
+    if(wantCut){
+      const k0=Math.min(1,720/Math.max(bmp.width,bmp.height)),c0=document.createElement('canvas');c0.width=Math.max(1,Math.round(bmp.width*k0));c0.height=Math.max(1,Math.round(bmp.height*k0));c0.getContext('2d').drawImage(bmp,0,0,c0.width,c0.height);
+      const c1=prodCutFlatBg(c0);
+      if(c1){out=fit(c1,true);cut=!!out;}
     }
+    if(!out)out=fit(bmp,false);
     if(!out)throw new Error('big');
     const r=await adminWk('/admin/product-image',{data:out});
     if(r.ok&&r.data&&typeof r.data.url==='string'&&/^https:\/\//.test(r.data.url)){
       document.getElementById('npImgUrl').value=r.data.url;prodImgShow();
-      if(st)st.textContent='تم رفع الصورة ✓ — اضغط «حفظ المنتج» لتظهر في المتجر.';aToast('تم رفع الصورة — اضغط حفظ المنتج','ok');
+      if(st)st.textContent=(cut?'تمت إزالة الخلفية السادة تلقائياً ✓ (إن لم تعجبك أزل العلامة أعلاه وأعد اختيار الصورة). ':'')+'تم رفع الصورة ✓ — اضغط «حفظ المنتج» لتظهر في المتجر.';aToast('تم رفع الصورة — اضغط حفظ المنتج','ok');
     }else{
       const m=r.status===404||r.status===405?'الـWorker لا يدعم رفع الصور بعد — الصق نسخة v15 من worker.js في Cloudflare':r.status===403||r.status===401?'غير مصرّح — سجّل الدخول بحساب المالك':r.status===413?'الصورة ثقيلة حتى بعد التصغير — جرّب صورة أخرى':r.status===429?'محاولات كثيرة — انتظر قليلاً':'تعذّر رفع الصورة، حاول مرة أخرى';
       if(st)st.textContent=m;aToast(m,'err');inp.value='';
@@ -693,10 +749,13 @@ function preEarlyOk(id){
   return confirm(`⏳ هذا طلب مسبق يصدر بتاريخ ${p.rel} (بعد ${p.days} يوم).\n\nالمنتج لم يصدر بعد — هل تريد التسليم الآن رغم ذلك؟`);
 }
 function pfPre(){
-  const on=$pf('npPre').checked;$pf('pfPreBox').classList.toggle('hidden',!on);
+  const on=$pf('npPre').checked,inStock=$pf('npStock').checked;$pf('pfPreBox').classList.toggle('hidden',!on);
+  /* a sold-out product with no known restock date stays plainly «نفذ»; with a future date it is sold as a pre-order until that day */
+  const sh=$pf('pfStockHint');
+  if(sh){sh.textContent=inStock?'':on?'':'المنتج سيظهر «نفذ» ولا يمكن طلبه. إن كنت تعرف متى سيتوفر من جديد فعّل «طلب مسبق» وحدّد التاريخ ليحجزه الزبائن من الآن.';sh.classList.toggle('hidden',inStock||on);}
   const h=$pf('pfPreHint'),d=$pf('npRel').value;if(!on){h.textContent='';return;}
   const n=d?relDaysLeft(d):0;
-  h.textContent=!d?'اختر يوم صدور المنتج. يبقى المنتج طلباً مسبقاً حتى هذا اليوم، ثم يصبح منتجاً عادياً تلقائياً.':n>0?`يصدر بعد ${n} يوم — يُسلَّم الطلب في يوم الصدور.`:'⚠️ هذا التاريخ اليوم أو مضى: سيُباع المنتج كمنتج عادي (ليس طلباً مسبقاً).';
+  h.textContent=!d?(inStock?'اختر يوم صدور المنتج. يبقى المنتج طلباً مسبقاً حتى هذا اليوم، ثم يصبح منتجاً عادياً تلقائياً.':'اختر اليوم الذي سيتوفر فيه المنتج من جديد. يحجزه الزبون ويدفع الآن ويُسلَّم له في ذلك اليوم.'):n>0?(inStock?`يصدر بعد ${n} يوم — يُسلَّم الطلب في يوم الصدور.`:`المنتج «نافد» لكنه يُطلب مسبقاً حتى يوم التوفر (بعد ${n} يوم) ويُسلَّم في ذلك اليوم. بعده يعود «نافد» إلى أن تفعّل «متوفر في المخزون».`):(inStock?'⚠️ هذا التاريخ اليوم أو مضى: سيُباع المنتج كمنتج عادي (ليس طلباً مسبقاً).':'⚠️ هذا التاريخ اليوم أو مضى: المنتج النافد لن يُطلب (ليس طلباً مسبقاً). اختر تاريخاً قادماً أو فعّل «متوفر في المخزون».');
 }
 function renderProds(){
   const el=document.getElementById('prodsList');el.innerHTML='';
@@ -833,7 +892,7 @@ async function addProd(){
   const preOn=$pf('npPre').checked,rel=$pf('npRel').value.trim();
   if(preOn){
     if(!/^\d{4}-\d{2}-\d{2}$/.test(rel)||!Number.isFinite(Date.parse(rel+'T00:00:00Z'))){aToast('اختر تاريخ صدور صحيحاً للطلب المسبق','err');return;}
-    if(rel<=dzToday()&&!confirm('تاريخ الصدور اليوم أو مضى — سيُباع المنتج كمنتج عادي. متابعة الحفظ؟'))return;
+    if(rel<=dzToday()&&!confirm($pf('npStock').checked?'تاريخ الصدور اليوم أو مضى — سيُباع المنتج كمنتج عادي. متابعة الحفظ؟':'تاريخ الصدور اليوم أو مضى والمنتج «نافد» — لن يستطيع الزبون طلبه (ليس طلباً مسبقاً). متابعة الحفظ؟'))return;
   }
   let cat=$pf('npCat').value;
   try{
@@ -845,6 +904,7 @@ async function addProd(){
     const d=await db.collection('settings').doc('products').get();let prods=d.exists?d.data().products||[]:[];
     const idx=prods.findIndex(p=>p.id===id);
     if(idx>=0&&pf.editing!==id){aToast('هذا المعرّف مستعمل لمنتج آخر، غيّره من «معرّف المنتج»','err');return;}
+    if(idx>=0){['heroOrd','featOrd'].forEach(k=>{if(prods[idx][k]!==undefined)prod[k]=prods[idx][k];});}   /* the product form does not know the home-page selection: keep it when a product is edited */
     if(idx>=0)prods[idx]=prod;else prods.push(prod);
     await db.collection('settings').doc('products').set({products:prods});allProds=prods;if(prodFilter!=='all'&&prodFilter!==cat)filterProds('all',document.querySelector('#prodCatFilter .filter-btn'));else renderProds();aToast(idx>=0?`تم تعديل المنتج «${name}»`:`تم إضافة المنتج «${name}»`,'ok');clearProdForm();flashItem('prodsList','pid',id);
   }catch(e){aToast('خطأ: '+e.message,'err');}
